@@ -1,0 +1,16 @@
+{
+  "name": "whatsapp-automator",
+  "version": "1.0.0",
+  "description": "Local WhatsApp Desktop Automator — Electron + whatsapp-web.js",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "electron": "^28.1.0",
+    "whatsapp-web.js": "^1.23.0",
+    "node-cron": "^3.0.3",
+    "qrcode": "^1.5.3",
+    "uuid": "^9.0.0"
+  }
+}

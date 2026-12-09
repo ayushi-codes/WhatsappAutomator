@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"/>
+  <title>WhatsApp Automator</title>
+  <link rel="stylesheet" href="styles.css"/>
+</head>
+<body>
+<div id="app">
+
+  <!-- ── Sidebar ─────────────────────────────────────────────────── -->
+  <aside id="sidebar">
+    <div class="sidebar-logo">
+      <span class="logo-icon">💬</span>
+      <span class="logo-text">WA Automator</span>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-item active" data-view="dashboard"><span class="nav-icon">🏠</span>Dashboard</div>
+      <div class="nav-item" data-view="connect"><span class="nav-icon">📱</span>Connect WA</div>
+      <div class="nav-item" data-view="contacts"><span class="nav-icon">👥</span>Contacts</div>
+      <div class="nav-item" data-view="groups"><span class="nav-icon">📋</span>Groups</div>
+      <div class="nav-item" data-view="templates"><span class="nav-icon">📝</span>Templates</div>
+      <div class="nav-item" data-view="schedule"><span class="nav-icon">🕐</span>Schedule</div>
+      <div class="nav-item" data-view="sendnow"><span class="nav-icon">🚀</span>Send Now</div>
+      <div class="nav-item" data-view="logs"><span class="nav-icon">📊</span>Logs</div>
+      <div class="nav-item" data-view="settings"><span class="nav-icon">⚙️</span>Settings</div>
+    </nav>
+    <div class="sidebar-status">
+      <div class="status-dot disconnected" id="status-dot"></div>
+      <span id="status-text">Disconnected</span>
+    </div>
+    <div class="sidebar-credit">Made with love by Ayushi<br/>for AIESEC in Jalandhar</div>
+  </aside>
+
+  <!-- ── Content ─────────────────────────────────────────────────── -->
+  <main id="content">
+
+    <!-- Dashboard -->
+    <section class="view active" id="view-dashboard">
+      <div class="view-header">
+        <h1>Dashboard</h1>
+        <div class="header-actions">
+          <button class="btn btn-secondary btn-sm" id="btn-reconnect">🔄 Reconnect</button>
+        </div>
+      </div>
+      <div class="view-body">
+        <div class="stats-grid" id="stats-grid"></div>
+        <div class="card mt8">
+          <div class="card-title">Recent Logs</div>
+          <div id="dash-logs"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Connect WhatsApp -->
+    <section class="view" id="view-connect">
+      <div class="view-header">
+        <h1>Connect WhatsApp</h1>
+        <div class="header-actions">
+          <button class="btn btn-primary" id="btn-start-connect">🔄 Start / Refresh</button>
+          <button class="btn btn-danger btn-sm" id="btn-logout-wa">🚪 Logout & Re-scan</button>
+        </div>
+      </div>
+      <div class="view-body" style="display:flex;align-items:flex-start;gap:32px;flex-wrap:wrap">
+
+        <!-- QR Panel -->
+        <div class="card" style="min-width:320px;text-align:center;flex-shrink:0">
+          <div class="card-title">QR Code</div>
+          <!-- Policy block warning -->
+          <div id="connect-policy-warn" style="display:none;background:rgba(224,82,96,.15);border:1px solid var(--danger);border-radius:var(--radius);padding:14px 16px;margin-bottom:14px;font-size:13px;color:var(--text0)">
+            <strong style="color:var(--danger)">⚠️ Windows blocked Puppeteer's Chromium</strong><br/>
+            Your system's Application Control policy prevents the bundled browser from running.<br/><br/>
+            <strong>Fix (pick one):</strong>
+            <ol style="margin:8px 0 0 18px;line-height:2">
+              <li>Install <a style="color:var(--accent)" href="#">Google Chrome</a> — then click <strong>Start / Refresh</strong></li>
+              <li>Install <strong>Microsoft Edge</strong> (already on Windows 10/11) — restart app</li>
+            </ol>
+          </div>
+          <div id="connect-browser-hint" style="font-size:11px;color:var(--text2);margin-bottom:10px"></div>
+          <div id="connect-qr-wrap" style="min-height:300px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px">
+            <div id="connect-status-icon" style="font-size:64px">📱</div>
+            <div id="connect-status-msg" style="color:var(--text1);font-size:14px">Click <strong>Start / Refresh</strong> to begin</div>
+            <img id="connect-qr-img" src="" alt="QR Code" style="display:none;width:260px;height:260px;border-radius:8px;background:#fff;padding:8px"/>
+            <div id="connect-qr-hint" style="display:none;color:var(--text2);font-size:12px;max-width:260px">
+              Open WhatsApp on your phone → <strong>⋮ Menu → Linked Devices → Link a Device</strong> → Scan this QR
+            </div>
+          </div>
+          <div class="progress-wrap mt8" id="connect-progress-wrap" style="display:none">
+            <div class="progress-bar" id="connect-progress-bar" style="width:0%"></div>
+          </div>
+        </div>
+
+        <!-- Instructions Panel -->
+        <div style="flex:1;min-width:260px">
+          <div class="card">
+            <div class="card-title">How to Connect</div>
+            <ol style="padding-left:20px;line-height:2.2;color:var(--text1);font-size:13.5px">
+              <li>Click <strong style="color:var(--accent)">Start / Refresh</strong> above</li>
+              <li>Wait for the QR code to appear (10–30 seconds)</li>
+              <li>Open <strong>WhatsApp</strong> on your phone</li>
+              <li>Tap <strong>⋮ (3 dots)</strong> → <strong>Linked Devices</strong></li>
+              <li>Tap <strong>Link a Device</strong></li>
+              <li>Point your phone camera at the QR code</li>
+              <li>Wait for the green <em>"Connected"</em> status ✓</li>
+            </ol>
+          </div>
+          <div class="card mt8">
+            <div class="card-title">Troubleshooting</div>
+            <ul style="padding-left:18px;line-height:2.1;color:var(--text2);font-size:13px">
+              <li>QR expired? Click <strong>Start / Refresh</strong> again</li>
+              <li>Already linked elsewhere? Use <strong>Logout & Re-scan</strong></li>
+              <li>Session saved — no re-scan needed after restart</li>
+              <li>Keep app open while scanning</li>
+            </ul>
+          </div>
+          <div class="card mt8" id="connect-log-card">
+            <div class="card-title">Connection Log</div>
+            <div id="connect-log" style="font-size:12px;color:var(--text2);font-family:var(--mono);max-height:160px;overflow-y:auto;line-height:1.8"></div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- Contacts -->
+    <section class="view" id="view-contacts">
+      <div class="view-header">
+        <h1>Contacts</h1>
+        <div class="header-actions">
+          <button class="btn btn-danger btn-sm" id="btn-bulk-delete-contacts" style="display:none">🗑 Delete Selected</button>
+          <button class="btn btn-primary" id="btn-add-contact">＋ Add Contact</button>
+        </div>
+      </div>
+      <div class="view-body">
+        <div class="toolbar">
+          <div class="search-box"><input type="text" id="contact-search" placeholder="Search name, phone, tag…"/></div>
+          <select id="contact-tag-filter" style="width:140px">
+            <option value="">All Tags</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table id="contacts-table">
+            <thead><tr>
+              <th><input type="checkbox" id="contact-select-all"/></th>
+              <th>Name</th><th>Phone</th><th>Tag</th><th>Added</th><th>Actions</th>
+            </tr></thead>
+            <tbody id="contacts-tbody"></tbody>
+          </table>
+        </div>
+        <div id="contacts-empty" class="empty-state hidden"><div class="empty-icon">👥</div><p>No contacts yet</p></div>
+      </div>
+    </section>
+
+    <!-- Groups -->
+    <section class="view" id="view-groups">
+      <div class="view-header">
+        <h1>Contact Groups</h1>
+        <div class="header-actions">
+          <button class="btn btn-primary" id="btn-add-group">＋ New Group</button>
+        </div>
+      </div>
+      <div class="view-body">
+        <div id="groups-list"></div>
+        <div id="groups-empty" class="empty-state hidden"><div class="empty-icon">📋</div><p>No groups yet</p></div>
+      </div>
+    </section>
+
+    <!-- Templates -->
+    <section class="view" id="view-templates">
+      <div class="view-header">
+        <h1>Message Templates</h1>
+        <div class="header-actions">
+          <button class="btn btn-primary" id="btn-add-template">＋ New Template</button>
+        </div>
+      </div>
+      <div class="view-body">
+        <div class="table-wrap">
+          <table id="templates-table">
+            <thead><tr><th>Name</th><th>Message</th><th>Actions</th></tr></thead>
+            <tbody id="templates-tbody"></tbody>
+          </table>
+        </div>
+        <div id="templates-empty" class="empty-state hidden"><div class="empty-icon">📝</div><p>No templates yet</p></div>
+      </div>
+    </section>
+
+    <!-- Schedule -->
+    <section class="view" id="view-schedule">
+      <div class="view-header">
+        <h1>Scheduled Messages</h1>
+        <div class="header-actions">
+          <button class="btn btn-primary" id="btn-add-schedule">＋ Schedule Message</button>
+        </div>
+      </div>
+      <div class="view-body">
+        <div class="table-wrap">
+          <table id="schedule-table">
+            <thead><tr>
+              <th>Scheduled For</th><th>Recipients</th><th>Message</th><th>Media</th><th>Status</th><th>Actions</th>
+            </tr></thead>
+            <tbody id="schedule-tbody"></tbody>
+          </table>
+        </div>
+        <div id="schedule-empty" class="empty-state hidden"><div class="empty-icon">🕐</div><p>No scheduled messages</p></div>
+      </div>
+    </section>
+
+    <!-- Send Now -->
+    <section class="view" id="view-sendnow">
+      <div class="view-header"><h1>Send Now</h1></div>
+      <div class="view-body">
+        <div id="send-progress-wrap" style="display:none" class="card mb8">
+          <div class="card-title">Sending…</div>
+          <div class="progress-wrap"><div class="progress-bar" id="send-progress-bar"></div></div>
+          <div class="progress-label" id="send-progress-label">0 / 0</div>
+          <div id="send-progress-results" style="margin-top:10px;font-size:12px;color:var(--text2)"></div>
+        </div>
+        <div class="card" id="send-form-card">
+          <div class="form-group">
+            <label>Recipients</label>
+            <div class="recipient-tabs" id="send-rtabs">
+              <div class="rtab active" data-type="contacts">📇 Contacts</div>
+              <div class="rtab" data-type="group">📋 Group</div>
+              <div class="rtab" data-type="raw">📱 Paste Numbers</div>
+            </div>
+            <div id="send-recipient-panel"></div>
+          </div>
+          <hr class="divider"/>
+          <div class="form-group">
+            <label>Message</label>
+            <select id="send-template-select" style="margin-bottom:8px">
+              <option value="">— type custom message —</option>
+            </select>
+            <textarea id="send-message" rows="5" placeholder="Type your message…"></textarea>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Attach Media (optional)</label>
+              <div style="display:flex;gap:8px;align-items:center">
+                <button class="btn btn-secondary btn-sm" id="send-pick-media">📎 Choose File</button>
+                <span id="send-media-name" class="text-dim">No file selected</span>
+                <button class="btn btn-sm btn-danger" id="send-clear-media" style="display:none">✕</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Delay Between Sends (ms)</label>
+              <input type="number" id="send-delay" placeholder="Leave blank for default (4-7s)" min="2000"/>
+            </div>
+          </div>
+          <button class="btn btn-primary btn-full" id="btn-send-now">🚀 Send Now</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Logs -->
+    <section class="view" id="view-logs">
+      <div class="view-header">
+        <h1>Send Logs</h1>
+        <div class="header-actions">
+          <button class="btn btn-danger btn-sm" id="btn-clear-logs">🗑 Clear Logs</button>
+        </div>
+      </div>
+      <div class="view-body">
+        <div class="toolbar">
+          <div class="search-box"><input type="text" id="log-search" placeholder="Search phone or message…"/></div>
+          <select id="log-status-filter" style="width:130px">
+            <option value="">All Status</option>
+            <option value="sent">Sent</option>
+            <option value="failed">Failed</option>
+          </select>
+          <input type="date" id="log-date-from" style="width:150px" title="From date"/>
+          <input type="date" id="log-date-to" style="width:150px" title="To date"/>
+          <button class="btn btn-secondary btn-sm" id="btn-filter-logs">Filter</button>
+        </div>
+        <div class="table-wrap">
+          <table id="logs-table">
+            <thead><tr><th>Time</th><th>To</th><th>Status</th><th>Media</th><th>Message</th><th>Error</th></tr></thead>
+            <tbody id="logs-tbody"></tbody>
+          </table>
+        </div>
+        <div id="logs-empty" class="empty-state hidden"><div class="empty-icon">📊</div><p>No logs yet</p></div>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="view" id="view-settings">
+      <div class="view-header"><h1>Settings</h1></div>
+      <div class="view-body">
+        <div class="card" style="max-width:500px">
+          <div class="card-title">Messaging Defaults</div>
+          <div class="form-group">
+            <label>Default Country Code (digits only)</label>
+            <input type="text" id="set-cc" placeholder="e.g. 91 for India, 1 for USA" maxlength="5"/>
+            <p class="text-dim mt8">Numbers without + will be prefixed with this code.</p>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Min Delay Between Sends (ms)</label>
+              <input type="number" id="set-min-delay" min="2000" step="500"/>
+            </div>
+            <div class="form-group">
+              <label>Max Delay Between Sends (ms)</label>
+              <input type="number" id="set-max-delay" min="2000" step="500"/>
+            </div>
+          </div>
+          <p class="text-dim mb8">Minimum enforced delay is always 2 000 ms regardless of setting.</p>
+          <button class="btn btn-primary" id="btn-save-settings">💾 Save Settings</button>
+        </div>
+      </div>
+    </section>
+
+  </main><!-- /content -->
+</div><!-- /app -->
+
+
+
+<!-- ── Generic Modal ─────────────────────────────────────────────── -->
+<div id="modal-overlay" class="hidden">
+  <div class="modal" id="modal-box">
+    <div class="modal-header">
+      <h2 id="modal-title">Edit</h2>
+      <button class="modal-close" id="modal-close">✕</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+    <div class="modal-footer" id="modal-footer">
+      <button class="btn btn-secondary" id="modal-cancel">Cancel</button>
+      <button class="btn btn-primary"   id="modal-save">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Toast container ───────────────────────────────────────────── -->
+<div id="toast-container"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
