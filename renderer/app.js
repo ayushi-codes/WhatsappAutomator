@@ -24,6 +24,7 @@ const S = {
 // ── Boot ──────────────────────────────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', async () => {
   initNav();
+  initActionDelegation();
   initQRHandlers();
   initModalHandlers();
   await loadAll();
@@ -38,6 +39,24 @@ window.addEventListener('DOMContentLoaded', async () => {
   wireSchedulerEvents();
   renderAll();
 });
+
+function initActionDelegation() {
+  document.getElementById('app').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-action]');
+    if (!button) return;
+
+    const { action, id } = button.dataset;
+    if (action === 'edit-contact') openContactModal(id);
+    if (action === 'delete-contact') deleteContact(id);
+    if (action === 'edit-group') openGroupModal(id);
+    if (action === 'delete-group') deleteGroup(id);
+    if (action === 'edit-template') openTemplateModal(id);
+    if (action === 'delete-template') deleteTemplate(id);
+    if (action === 'edit-scheduled') openScheduleModal(id);
+    if (action === 'delete-scheduled') deleteScheduled(id);
+    if (action === 'remove-number') button.closest('.number-row')?.remove();
+  });
+}
 
 // ── Load all data ─────────────────────────────────────────────────────────────
 async function loadAll() {
@@ -300,8 +319,8 @@ function renderContacts() {
       <td>${c.tag ? `<span class="badge badge-tag">${esc(c.tag)}</span>` : ''}</td>
       <td class="nowrap text-dim">${fmtDate(c.createdAt)}</td>
       <td class="td-actions">
-        <button class="btn btn-secondary btn-sm" onclick="openContactModal('${c.id}')">✏️ Edit</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteContact('${c.id}')">🗑</button>
+        <button class="btn btn-secondary btn-sm" data-action="edit-contact" data-id="${esc(c.id)}">✏️ Edit</button>
+        <button class="btn btn-danger btn-sm" data-action="delete-contact" data-id="${esc(c.id)}">🗑</button>
       </td>
     </tr>`).join('');
 }
@@ -335,10 +354,12 @@ function openContactModal(id) {
 
 async function deleteContact(id) {
   if (!confirm('Delete this contact?')) return;
-  await api.contacts.delete(id);
-  S.contacts = await api.contacts.getAll();
-  renderContacts();
-  toast('Contact deleted');
+  try {
+    await api.contacts.delete(id);
+    S.contacts = await api.contacts.getAll();
+    renderContacts();
+    toast('Contact deleted');
+  } catch (error) { toast(`Could not delete contact: ${error.message}`, 'error'); }
 }
 
 async function bulkDeleteContacts() {
@@ -368,8 +389,8 @@ function renderGroups() {
           <span class="text-dim" style="margin-left:10px">${g.numbers.length} number(s)</span>
         </div>
         <div class="td-actions">
-          <button class="btn btn-secondary btn-sm" onclick="openGroupModal('${g.id}')">✏️ Edit</button>
-          <button class="btn btn-danger btn-sm" onclick="deleteGroup('${g.id}')">🗑 Delete</button>
+          <button class="btn btn-secondary btn-sm" data-action="edit-group" data-id="${esc(g.id)}">✏️ Edit</button>
+          <button class="btn btn-danger btn-sm" data-action="delete-group" data-id="${esc(g.id)}">🗑 Delete</button>
         </div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px">
@@ -390,7 +411,7 @@ function openGroupModal(id) {
     </div>
     <div class="form-group">
       <label>Paste Bulk Numbers (one per line, or comma-separated)</label>
-      <textarea id="gm-bulk" rows="4" placeholder="Paste numbers here to bulk-add…"></textarea>
+      <textarea id="gm-bulk" rows="4" placeholder="Paste numbers in any format; spaces, commas, or new lines work"></textarea>
       <div class="parse-counter" id="gm-counter">
         <span>Paste numbers above to parse</span>
       </div>
@@ -423,9 +444,10 @@ function openGroupModal(id) {
   bulkTA.addEventListener('input', async () => {
     if (!bulkTA.value.trim()) { counter.innerHTML = '<span>Paste numbers above to parse</span>'; return; }
     const r = await api.util.parseBulk(bulkTA.value);
-    counter.innerHTML = `<span class="cnt-valid">✓ ${r.valid.length} valid</span>
+    counter.innerHTML = `<span class="cnt-valid">✓ ${r.valid.length} valid and normalized</span>
       ${r.invalid.length ? `<span class="cnt-invalid">✗ ${r.invalid.length} invalid</span>` : ''}
-      <span>/ ${r.total} total</span>`;
+      <span>/ ${r.total} total</span>${r.valid.length ? `<br><button type="button" class="btn btn-secondary btn-sm" id="gm-format-btn">Format pasted list</button>` : ''}`;
+    document.getElementById('gm-format-btn')?.addEventListener('click', () => { bulkTA.value = r.formatted; });
   });
 
   q('gm-parse-btn').addEventListener('click', async () => {
@@ -456,16 +478,18 @@ function openGroupModal(id) {
 function numberRowHtml(value, idx) {
   return `<div class="number-row" data-idx="${idx}">
     <input type="text" class="gm-number-input" value="${esc(value)}" placeholder="+91… or bare number"/>
-    <button class="btn btn-icon btn-danger" type="button" onclick="this.closest('.number-row').remove()">✕</button>
+    <button class="btn btn-icon btn-danger" type="button" data-action="remove-number">✕</button>
   </div>`;
 }
 
 async function deleteGroup(id) {
   if (!confirm('Delete this group?')) return;
-  await api.groups.delete(id);
-  S.groups = await api.groups.getAll();
-  renderGroups();
-  toast('Group deleted');
+  try {
+    await api.groups.delete(id);
+    S.groups = await api.groups.getAll();
+    renderGroups();
+    toast('Group deleted');
+  } catch (error) { toast(`Could not delete group: ${error.message}`, 'error'); }
 }
 
 // ── Templates ─────────────────────────────────────────────────────────────────
@@ -481,8 +505,8 @@ function renderTemplates() {
       <td><strong>${esc(t.name)}</strong></td>
       <td><div class="full-msg" style="max-height:80px;overflow:hidden">${esc(t.body)}</div></td>
       <td class="td-actions">
-        <button class="btn btn-secondary btn-sm" onclick="openTemplateModal('${t.id}')">✏️ Edit</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteTemplate('${t.id}')">🗑</button>
+        <button class="btn btn-secondary btn-sm" data-action="edit-template" data-id="${esc(t.id)}">✏️ Edit</button>
+        <button class="btn btn-danger btn-sm" data-action="delete-template" data-id="${esc(t.id)}">🗑</button>
       </td>
     </tr>`).join('');
 }
@@ -510,11 +534,13 @@ function openTemplateModal(id) {
 
 async function deleteTemplate(id) {
   if (!confirm('Delete this template?')) return;
-  await api.templates.delete(id);
-  S.templates = await api.templates.getAll();
-  renderTemplates();
-  refreshTemplatePickers();
-  toast('Template deleted');
+  try {
+    await api.templates.delete(id);
+    S.templates = await api.templates.getAll();
+    renderTemplates();
+    refreshTemplatePickers();
+    toast('Template deleted');
+  } catch (error) { toast(`Could not delete template: ${error.message}`, 'error'); }
 }
 
 function refreshTemplatePickers() {
@@ -546,8 +572,8 @@ function renderScheduled() {
         <td>${s.mediaPath ? `<span class="media-badge">📎 ${esc(mediaName(s.mediaPath))}</span>` : ''}</td>
         <td>${badge(s.status)}</td>
         <td class="td-actions">
-          ${s.status === 'pending' ? `<button class="btn btn-secondary btn-sm" onclick="openScheduleModal('${s.id}')">✏️ Edit</button>` : ''}
-          <button class="btn btn-danger btn-sm" onclick="deleteScheduled('${s.id}')">🗑</button>
+          ${s.status === 'pending' ? `<button class="btn btn-secondary btn-sm" data-action="edit-scheduled" data-id="${esc(s.id)}">✏️ Edit</button>` : ''}
+          <button class="btn btn-danger btn-sm" data-action="delete-scheduled" data-id="${esc(s.id)}">🗑</button>
         </td>
       </tr>`;
   }).join('');
@@ -1007,8 +1033,16 @@ function initModalHandlers() {
   });
   document.getElementById('modal-save').addEventListener('click', async () => {
     if (S.modalSave) {
-      const ok = await S.modalSave();
-      if (ok !== false) closeModal();
+      const button = document.getElementById('modal-save');
+      button.disabled = true;
+      try {
+        const ok = await S.modalSave();
+        if (ok !== false) closeModal();
+      } catch (error) {
+        toast(`Could not save: ${error.message}`, 'error');
+      } finally {
+        button.disabled = false;
+      }
     }
   });
 }

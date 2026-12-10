@@ -5,34 +5,23 @@
  * Handles: +international, 00-prefixed, leading-0 local, and bare numbers
  */
 function normalizePhone(phone, defaultCountryCode = '91') {
-  let raw = phone.toString().trim();
+  const raw = String(phone || '').trim();
 
   // Strip visual formatting (spaces, dashes, dots, parens) but keep leading + or 00
   let cleaned = raw.replace(/[\s\-\.\(\)]/g, '');
 
-  if (cleaned.startsWith('+')) {
-    // International: +919876543210 → 919876543210
-    cleaned = cleaned.substring(1).replace(/\D/g, '');
-  } else if (cleaned.startsWith('00')) {
-    // 00-prefix international: 00919876543210 → 919876543210
-    cleaned = cleaned.substring(2).replace(/\D/g, '');
-  } else if (cleaned.startsWith('0')) {
-    // Local leading zero: 09876543210 → CC + 9876543210
-    cleaned = defaultCountryCode + cleaned.substring(1).replace(/\D/g, '');
-  } else {
-    cleaned = cleaned.replace(/\D/g, '');
-    const cc = String(defaultCountryCode || '').replace(/\D/g, '');
+  const explicit = cleaned.startsWith('+') || cleaned.startsWith('00');
+  let digits = cleaned.replace(/^\+|^00/, '').replace(/\D/g, '');
+  const cc = String(defaultCountryCode || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (explicit) return digits;
 
-    // Bare number: 9876543210 → CC + 9876543210
-    // Already-normalized numbers must not receive the country code again.
-    if (cc && cleaned.length > cc.length && cleaned.startsWith(cc)) {
-      // Keep an existing country code.
-    } else if (cleaned && cc) {
-      cleaned = cc + cleaned;
-    }
-  }
-
-  return cleaned;
+  // A 10-digit number is local to the selected country. For longer input,
+  // retain the prefix before its final 10 digits as the calling code.
+  if (digits.length === 11 && digits.startsWith('0')) return cc + digits.slice(1);
+  if (digits.length === 10) return cc + digits;
+  if (digits.length > 10 && digits.length <= 15) return digits;
+  return '';
 }
 
 /**
@@ -52,19 +41,15 @@ function parseBulkNumbers(text, defaultCountryCode = '91') {
   const invalid = [];
 
   for (const part of parts) {
-    // A valid phone entry has at least 7 digits after stripping formatting
-    const digitsOnly = part.replace(/[\s\+\-\.\(\)]/g, '').replace(/\D/g, '');
-    if (digitsOnly.length >= 7 && digitsOnly.length <= 15) {
-      valid.push(normalizePhone(part, defaultCountryCode));
-    } else {
-      invalid.push(part);
-    }
+    const normalized = normalizePhone(part, defaultCountryCode);
+    if (normalized && normalized.length >= 7 && normalized.length <= 15) valid.push(normalized);
+    else invalid.push(part);
   }
 
   // Deduplicate preserving order
   const unique = [...new Set(valid)];
 
-  return { valid: unique, invalid, total: parts.length };
+  return { valid: unique, invalid, total: parts.length, formatted: unique.join('\n') };
 }
 
 module.exports = { normalizePhone, parseBulkNumbers };
