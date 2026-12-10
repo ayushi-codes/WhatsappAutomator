@@ -1,4 +1,4 @@
-# WhatsApp Automator
+# WhatsappAutomator
 
 A fully local WhatsApp desktop automation app built with **Electron** + **whatsapp-web.js**.
 
