@@ -1,0 +1,11 @@
+{
+  "appId": "com.relaydesk.automation",
+  "appName": "RelayDesk",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

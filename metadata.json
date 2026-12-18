@@ -1,0 +1,6 @@
+{
+  "name": "RelayDesk WhatsApp Automation",
+  "description": "Local-first WhatsApp automation desktop and Android companion app with contact sync, smart phone normalization, groups, templates, and cron scheduling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
