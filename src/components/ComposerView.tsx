@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCheck,
+  ExternalLink,
   Loader2,
   Paperclip,
   Send,
   Trash2,
 } from 'lucide-react';
+import { buildWhatsAppDirectUrl } from '../lib/mobileStore.ts';
 import type {
   AppSettings,
   Contact,
@@ -32,6 +35,13 @@ interface ComposerViewProps {
   initialSelectedGroupIds?: string[];
   initialSelectedWaGroupIds?: string[];
   seedNonce?: number;
+  isStandaloneMobile?: boolean;
+  onMobileDirectLog?: (entry: {
+    jobTitle: string;
+    recipientName: string;
+    normalizedPhone: string;
+    messagePreview: string;
+  }) => void;
   onDefaultCountryChange: (dialCode: string, iso: string) => void;
   onUploadMedia: (file: File) => Promise<MediaAttachment>;
   onSendNow: (input: {
@@ -55,6 +65,8 @@ export const ComposerView: React.FC<ComposerViewProps> = ({
   initialSelectedGroupIds = [],
   initialSelectedWaGroupIds = [],
   seedNonce = 0,
+  isStandaloneMobile = false,
+  onMobileDirectLog,
   onDefaultCountryChange,
   onUploadMedia,
   onSendNow,
@@ -73,6 +85,7 @@ export const ComposerView: React.FC<ComposerViewProps> = ({
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openedPhones, setOpenedPhones] = useState<Set<string>>(new Set());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -155,6 +168,10 @@ export const ComposerView: React.FC<ComposerViewProps> = ({
     }
     if (!messageBody.trim() && !mediaAttachment) {
       setError('Enter a message or attach a media file.');
+      return;
+    }
+    if (isStandaloneMobile) {
+      setError('On-device mobile mode uses the Direct WhatsApp Queue on the right — tap Open in WhatsApp next to each recipient.');
       return;
     }
     if (session.status !== 'ready') {
@@ -327,18 +344,24 @@ export const ComposerView: React.FC<ComposerViewProps> = ({
               )}
             </div>
 
-            <button
-              type="submit"
-              disabled={isBatchBusy}
-              className="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-            >
-              {isBatchBusy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Send className="h-3.5 w-3.5" />
-              )}
-              Send Now ({resolvedList.length})
-            </button>
+            {isStandaloneMobile ? (
+              <span className="text-xs text-sky-400 font-medium">
+                Use the WhatsApp Queue →
+              </span>
+            ) : (
+              <button
+                type="submit"
+                disabled={isBatchBusy}
+                className="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                {isBatchBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                Send Now ({resolvedList.length})
+              </button>
+            )}
           </div>
 
           {error && (
@@ -390,34 +413,92 @@ export const ComposerView: React.FC<ComposerViewProps> = ({
             </div>
           </div>
 
-          {session.status !== 'ready' && (
+          {!isStandaloneMobile && session.status !== 'ready' && (
             <p className="text-xs text-amber-400">
               WhatsApp is currently {session.status.replace('_', ' ')}. Pair your session before dispatching.
             </p>
           )}
         </div>
 
-        {/* Live Dispatch Progress Footer */}
-        <div className="p-5 space-y-2.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-slate-200">Delivery Progress</span>
-            <span className="font-mono text-slate-400 tabular-nums">
-              {progress.processed} / {progress.total}
-            </span>
+        {/* Direct WhatsApp Handoff Queue (On-Device Mobile Mode) OR Live Progress Footer */}
+        {isStandaloneMobile ? (
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-slate-200">Direct WhatsApp Queue</span>
+              <span className="font-mono text-slate-400 tabular-nums">
+                {openedPhones.size} / {resolvedList.filter((r) => r.kind === 'contact').length} launched
+              </span>
+            </div>
+            {resolvedList.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Select contacts, a regional group, or paste numbers to launch WhatsApp messages directly from your phone.
+              </p>
+            ) : (
+              <div className="max-h-60 overflow-y-auto divide-y divide-[#181D26] border-y border-[#1E242E]">
+                {resolvedList
+                  .filter((r) => r.kind === 'contact')
+                  .map((r) => {
+                    const personalized = messageBody
+                      .replace(/\{\{\s*name\s*\}\}/gi, r.name)
+                      .replace(/\{\{\s*phone\s*\}\}/gi, r.normalizedPhone);
+                    const href = buildWhatsAppDirectUrl(r.normalizedPhone, personalized);
+                    const done = openedPhones.has(r.normalizedPhone);
+                    return (
+                      <div key={r.normalizedPhone} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-slate-200">{r.name}</div>
+                          <div className="font-mono text-[11px] text-slate-500 tabular-nums">{r.normalizedPhone}</div>
+                        </div>
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={() => {
+                            setOpenedPhones((prev) => new Set(prev).add(r.normalizedPhone));
+                            onMobileDirectLog?.({
+                              jobTitle: title.trim() || 'Mobile WhatsApp Handoff',
+                              recipientName: r.name,
+                              normalizedPhone: r.normalizedPhone,
+                              messagePreview: personalized,
+                            });
+                          }}
+                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+                            done
+                              ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                              : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                          }`}
+                        >
+                          {done ? <Check className="h-3.5 w-3.5" /> : <ExternalLink className="h-3.5 w-3.5" />}
+                          {done ? 'Opened' : 'Open WhatsApp'}
+                        </a>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1C212B]">
-            <div
-              className="h-full bg-emerald-500 transition-all duration-300"
-              style={{
-                width:
-                  progress.total > 0
-                    ? `${Math.round((progress.processed / progress.total) * 100)}%`
-                    : '0%',
-              }}
-            />
+        ) : (
+          <div className="p-5 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-slate-200">Delivery Progress</span>
+              <span className="font-mono text-slate-400 tabular-nums">
+                {progress.processed} / {progress.total}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1C212B]">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{
+                  width:
+                    progress.total > 0
+                      ? `${Math.round((progress.processed / progress.total) * 100)}%`
+                      : '0%',
+                }}
+              />
+            </div>
+            <p className="text-xs text-slate-400">{progress.message}</p>
           </div>
-          <p className="text-xs text-slate-400">{progress.message}</p>
-        </div>
+        )}
       </div>
     </form>
   );

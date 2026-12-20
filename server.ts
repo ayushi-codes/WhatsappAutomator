@@ -4,6 +4,7 @@ import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
+import QRCode from 'qrcode';
 import { fileURLToPath } from 'url';
 import { AutomationScheduler } from './server/scheduler.ts';
 import { LocalJsonStore } from './server/storage.ts';
@@ -65,6 +66,24 @@ export async function createAppServer(options?: {
   const app = express();
   app.use(express.json({ limit: '35mb' }));
 
+  // Allow Capacitor Android APK / mobile browser on LAN or hosted origins to call /api/*
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
+
   // SSE stream for real-time QR, pairing code, connection state, send progress, and schedule updates
   app.get('/api/events', (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
@@ -122,6 +141,39 @@ export async function createAppServer(options?: {
         port,
       },
     });
+  });
+
+  // Mobile pairing QR code so Android phone / APK can connect in one scan
+  app.get('/api/mobile/pairing-info', async (req, res) => {
+    try {
+      const interfaces = os.networkInterfaces();
+      const lanUrls: string[] = [];
+      for (const group of Object.values(interfaces)) {
+        for (const iface of group || []) {
+          if (iface.family === 'IPv4' && !iface.internal) {
+            lanUrls.push(`http://${iface.address}:${port}`);
+          }
+        }
+      }
+      const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+      const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${port}`).split(',')[0].trim();
+      const originUrl = `${protoHeader}://${hostHeader}`;
+      const isLocalHost = hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1');
+      const primaryUrl = isLocalHost && lanUrls[0] ? lanUrls[0] : originUrl;
+      const qrDataUrl = await QRCode.toDataURL(primaryUrl, {
+        width: 280,
+        margin: 1,
+        color: { dark: '#0C0E12', light: '#FFFFFF' },
+      });
+      res.json({
+        primaryUrl,
+        originUrl,
+        lanUrls,
+        qrDataUrl,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to generate pairing QR' });
+    }
   });
 
   // WhatsApp Session Routes

@@ -9,6 +9,7 @@ interface SettingsViewProps {
   settings: AppSettings;
   lanAddresses: string[];
   serverPort: number;
+  onOpenMobileHub?: () => void;
   onSaveSettings: (partial: Partial<AppSettings>) => Promise<void>;
 }
 
@@ -16,6 +17,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   lanAddresses,
   serverPort,
+  onOpenMobileHub,
   onSaveSettings,
 }) => {
   const [countryCode, setCountryCode] = useState(settings.defaultCountryCode);
@@ -204,7 +206,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Install as an Android PWA or build an Android APK using Capacitor (`capacitor.config.json`).
             </p>
           </div>
-          <PWAInstallButton />
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenMobileHub && (
+              <button
+                type="button"
+                onClick={onOpenMobileHub}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#1E242E] bg-[#151921] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#1A202B] cursor-pointer whitespace-nowrap"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-emerald-400" />
+                Open Mobile & APK Hub
+              </button>
+            )}
+            <PWAInstallButton />
+          </div>
         </div>
 
         {lanAddresses.length > 0 && (

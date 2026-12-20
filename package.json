@@ -6,8 +6,11 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
+    "build:web": "vite build",
     "start": "node server.js",
     "preview": "vite preview",
+    "android:prepare": "vite build && npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 && (npx cap add android || true) && npx cap sync android",
+    "android:apk": "cd android && ./gradlew assembleDebug",
     "electron:dev": "concurrently-or-chain || electron electron/main.cjs",
     "electron:start": "npm run build && electron electron/main.cjs",
     "clean": "rm -rf dist server.js",

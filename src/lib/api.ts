@@ -10,6 +10,32 @@ import type {
   SyncedWhatsAppGroup,
   WhatsAppSessionState,
 } from '../../shared/types.ts';
+import {
+  getMobileBootstrap,
+  getMobileProgress,
+  getMobileSession,
+  mobileBulkImportContacts,
+  mobileClearLogs,
+  mobileDeleteContacts,
+  mobileDeleteGroup,
+  mobileDeleteSchedule,
+  mobileDeleteTemplate,
+  mobileRecordDirectWhatsAppLog,
+  mobileRemoveGroupMember,
+  mobileSaveContact,
+  mobileSaveGroup,
+  mobileSaveGroupMember,
+  mobileSaveSchedule,
+  mobileSaveTemplate,
+  mobileUpdateSettings,
+} from './mobileStore.ts';
+
+export interface MobilePairingInfo {
+  primaryUrl: string;
+  originUrl: string;
+  lanUrls: string[];
+  qrDataUrl: string;
+}
 
 export interface BootstrapPayload {
   settings: AppSettings;
@@ -28,6 +54,7 @@ export interface BootstrapPayload {
     lanAddresses: string[];
     port: number;
     isElectron?: boolean;
+    isStandaloneMobile?: boolean;
   };
 }
 
@@ -45,6 +72,43 @@ declare global {
 }
 
 const REMOTE_ENGINE_KEY = 'relaydesk_remote_engine_url';
+const STANDALONE_MOBILE_KEY = 'relaydesk_standalone_mobile_mode';
+let standaloneRuntimeActive = false;
+
+// Check URL query param ?engine=https://... (from scanning Website QR code)
+if (typeof window !== 'undefined') {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const engineParam = params.get('engine');
+    if (engineParam) {
+      const clean = engineParam.trim().replace(/\/+$/, '');
+      if (/^https?:\/\//i.test(clean)) {
+        localStorage.setItem(REMOTE_ENGINE_KEY, clean);
+        localStorage.removeItem(STANDALONE_MOBILE_KEY);
+      }
+      params.delete('engine');
+      const nextSearch = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
+      );
+    }
+  } catch {
+    // ignore URL errors
+  }
+}
+
+export function isCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+  };
+  if (typeof w.Capacitor?.isNativePlatform === 'function') {
+    return w.Capacitor.isNativePlatform();
+  }
+  return window.location.protocol === 'capacitor:';
+}
 
 export function getRemoteEngineUrl(): string {
   try {
@@ -59,12 +123,39 @@ export function setRemoteEngineUrl(url: string): void {
     const clean = url.trim().replace(/\/+$/, '');
     if (clean) {
       localStorage.setItem(REMOTE_ENGINE_KEY, clean);
+      localStorage.removeItem(STANDALONE_MOBILE_KEY);
+      standaloneRuntimeActive = false;
     } else {
       localStorage.removeItem(REMOTE_ENGINE_KEY);
     }
   } catch {
     // ignore storage errors
   }
+}
+
+export function setStandaloneMobileMode(enabled: boolean): void {
+  standaloneRuntimeActive = enabled;
+  try {
+    if (enabled) {
+      localStorage.setItem(STANDALONE_MOBILE_KEY, '1');
+      localStorage.removeItem(REMOTE_ENGINE_KEY);
+    } else {
+      localStorage.removeItem(STANDALONE_MOBILE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isStandaloneMobileMode(): boolean {
+  if (standaloneRuntimeActive) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    if (localStorage.getItem(STANDALONE_MOBILE_KEY) === '1') return true;
+  } catch {
+    // ignore
+  }
+  return isCapacitorNative() && !getRemoteEngineUrl();
 }
 
 function getApiBase(): string {
@@ -96,19 +187,40 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke<BootstrapPayload>('bootstrap');
     }
-    return httpJson<BootstrapPayload>('/api/bootstrap');
+    if (isStandaloneMobileMode()) {
+      standaloneRuntimeActive = true;
+      return getMobileBootstrap();
+    }
+    try {
+      return await httpJson<BootstrapPayload>('/api/bootstrap');
+    } catch (err) {
+      // Automatically activate on-device mobile mode if launched inside Capacitor APK or without a server
+      if (isCapacitorNative() || !getRemoteEngineUrl()) {
+        standaloneRuntimeActive = true;
+        return getMobileBootstrap();
+      }
+      throw err;
+    }
+  },
+
+  async getMobilePairingInfo(): Promise<MobilePairingInfo> {
+    return httpJson<MobilePairingInfo>('/api/mobile/pairing-info');
   },
 
   async getWhatsAppState(): Promise<WhatsAppSessionState> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke<WhatsAppSessionState>('whatsapp:state');
     }
+    if (isStandaloneMobileMode()) return getMobileSession();
     return httpJson<WhatsAppSessionState>('/api/whatsapp/state');
   },
 
   async connectWhatsApp(phoneNumber?: string): Promise<WhatsAppSessionState> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke<WhatsAppSessionState>('whatsapp:connect', { phoneNumber });
+    }
+    if (isStandaloneMobileMode()) {
+      throw new Error('Link your Website or Desktop Engine URL in Mobile & APK to enable live QR pairing.');
     }
     return httpJson<WhatsAppSessionState>('/api/whatsapp/connect', {
       method: 'POST',
@@ -120,6 +232,7 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke<WhatsAppSessionState>('whatsapp:disconnect', { logout });
     }
+    if (isStandaloneMobileMode()) return getMobileSession();
     return httpJson<WhatsAppSessionState>('/api/whatsapp/disconnect', {
       method: 'POST',
       body: JSON.stringify({ logout }),
@@ -133,6 +246,9 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('whatsapp:sync-contacts');
     }
+    if (isStandaloneMobileMode()) {
+      throw new Error('Connect to your Desktop/Website Engine to sync WhatsApp contacts automatically.');
+    }
     return httpJson('/api/whatsapp/sync-contacts', { method: 'POST' });
   },
 
@@ -142,6 +258,9 @@ export const api = {
   }> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('whatsapp:sync-groups');
+    }
+    if (isStandaloneMobileMode()) {
+      throw new Error('Connect to your Desktop/Website Engine to sync joined WhatsApp groups.');
     }
     return httpJson('/api/whatsapp/sync-groups', { method: 'POST' });
   },
@@ -156,6 +275,9 @@ export const api = {
         ...(options || {}),
       });
     }
+    if (isStandaloneMobileMode()) {
+      throw new Error('Connect to your Desktop/Website Engine to import WhatsApp group members.');
+    }
     return httpJson(`/api/whatsapp/groups/${encodeURIComponent(groupId)}/save-as-regional`, {
       method: 'POST',
       body: JSON.stringify(options || {}),
@@ -165,6 +287,9 @@ export const api = {
   async updateSettings(settings: Partial<AppSettings>): Promise<AppSettings> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('settings:update', settings);
+    }
+    if (isStandaloneMobileMode()) {
+      return mobileUpdateSettings(settings);
     }
     return httpJson('/api/settings', {
       method: 'PUT',
@@ -185,6 +310,9 @@ export const api = {
   }): Promise<{ contact: Contact; deduplicated: boolean; contacts: Contact[] }> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('contacts:save', input);
+    }
+    if (isStandaloneMobileMode()) {
+      return mobileSaveContact(input);
     }
     if (input.id) {
       return httpJson(`/api/contacts/${encodeURIComponent(input.id)}`, {
@@ -211,6 +339,9 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('contacts:bulk-import', { entries });
     }
+    if (isStandaloneMobileMode()) {
+      return mobileBulkImportContacts(entries);
+    }
     return httpJson('/api/contacts/bulk-import', {
       method: 'POST',
       body: JSON.stringify({ entries }),
@@ -221,6 +352,9 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('contacts:bulk-delete', { ids });
     }
+    if (isStandaloneMobileMode()) {
+      return mobileDeleteContacts(ids);
+    }
     return httpJson('/api/contacts/bulk-delete', {
       method: 'POST',
       body: JSON.stringify({ ids }),
@@ -230,6 +364,9 @@ export const api = {
   async deleteContact(id: string): Promise<{ contacts: Contact[] }> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('contacts:delete', { id });
+    }
+    if (isStandaloneMobileMode()) {
+      return { contacts: mobileDeleteContacts([id]).contacts };
     }
     return httpJson(`/api/contacts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
@@ -250,6 +387,9 @@ export const api = {
   }): Promise<{ group: ContactGroup; groups: ContactGroup[] }> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('groups:save', input);
+    }
+    if (isStandaloneMobileMode()) {
+      return mobileSaveGroup(input);
     }
     if (input.id) {
       return httpJson(`/api/groups/${encodeURIComponent(input.id)}`, {
@@ -276,6 +416,9 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('groups:member-save', { groupId, member });
     }
+    if (isStandaloneMobileMode()) {
+      return mobileSaveGroupMember(groupId, member);
+    }
     if (member.memberId) {
       return httpJson(
         `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(member.memberId)}`,
@@ -295,6 +438,9 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('groups:member-delete', { groupId, memberId });
     }
+    if (isStandaloneMobileMode()) {
+      return mobileRemoveGroupMember(groupId, memberId);
+    }
     return httpJson(
       `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}`,
       { method: 'DELETE' }
@@ -304,6 +450,9 @@ export const api = {
   async deleteGroup(id: string): Promise<{ groups: ContactGroup[] }> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('groups:delete', { id });
+    }
+    if (isStandaloneMobileMode()) {
+      return mobileDeleteGroup(id);
     }
     return httpJson(`/api/groups/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
@@ -316,6 +465,9 @@ export const api = {
   }): Promise<{ template: MessageTemplate; templates: MessageTemplate[] }> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('templates:save', input);
+    }
+    if (isStandaloneMobileMode()) {
+      return mobileSaveTemplate(input);
     }
     if (input.id) {
       return httpJson(`/api/templates/${encodeURIComponent(input.id)}`, {
@@ -333,10 +485,16 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('templates:delete', { id });
     }
+    if (isStandaloneMobileMode()) {
+      return mobileDeleteTemplate(id);
+    }
     return httpJson(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   async uploadMedia(file: File): Promise<MediaAttachment> {
+    if (isStandaloneMobileMode()) {
+      throw new Error('Media attachments require a connected Website or Desktop Engine.');
+    }
     const base64Data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));
@@ -359,6 +517,15 @@ export const api = {
     });
   },
 
+  recordMobileDirectLog(entry: {
+    jobTitle: string;
+    recipientName: string;
+    normalizedPhone: string;
+    messagePreview: string;
+  }): DeliveryLog[] {
+    return mobileRecordDirectWhatsAppLog(entry);
+  },
+
   async sendNow(input: {
     title: string;
     recipients: ScheduledMessage['recipients'];
@@ -368,6 +535,9 @@ export const api = {
   }): Promise<{ result: { sent: number; failed: number; total: number }; logs: DeliveryLog[]; progress: SendProgressEvent }> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('send:now', input);
+    }
+    if (isStandaloneMobileMode()) {
+      throw new Error('Use the Direct WhatsApp Queue on mobile, or connect your Website/Desktop Engine for hands-free bulk sending.');
     }
     return httpJson('/api/send-now', {
       method: 'POST',
@@ -389,6 +559,9 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('schedules:save', input);
     }
+    if (isStandaloneMobileMode()) {
+      return mobileSaveSchedule(input);
+    }
     if (input.id) {
       return httpJson(`/api/schedules/${encodeURIComponent(input.id)}`, {
         method: 'PUT',
@@ -405,12 +578,18 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('schedules:run-now', { id });
     }
+    if (isStandaloneMobileMode()) {
+      throw new Error('Background cron execution requires a connected Website or Desktop Engine.');
+    }
     return httpJson(`/api/schedules/${encodeURIComponent(id)}/run-now`, { method: 'POST' });
   },
 
   async deleteSchedule(id: string): Promise<{ schedules: ScheduledMessage[] }> {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('schedules:delete', { id });
+    }
+    if (isStandaloneMobileMode()) {
+      return mobileDeleteSchedule(id);
     }
     return httpJson(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
@@ -419,28 +598,10 @@ export const api = {
     if (isElectronEnv()) {
       return window.electronAPI!.invoke('logs:clear');
     }
+    if (isStandaloneMobileMode()) {
+      return mobileClearLogs();
+    }
     return httpJson('/api/logs', { method: 'DELETE' });
-  },
-
-  async exportCleanZip(): Promise<{ canceled?: boolean; filePath?: string }> {
-    if (isElectronEnv()) {
-      return window.electronAPI!.invoke('export:save-zip');
-    }
-    const url = `${getApiBase()}/api/export-zip`;
-    const res = await fetch(url);
-    if (!res.ok) {
-      throw new Error('Failed to generate clean ZIP archive');
-    }
-    const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = objectUrl;
-    a.download = 'relaydesk-whatsapp-automation.zip';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(objectUrl);
-    return { canceled: false };
   },
 
   subscribeEvents(handlers: {
@@ -473,6 +634,12 @@ export const api = {
         u2();
         u3();
       };
+    }
+
+    if (isStandaloneMobileMode()) {
+      handlers.onSession?.(getMobileSession());
+      handlers.onProgress?.(getMobileProgress());
+      return () => undefined;
     }
 
     const es = new EventSource(`${getApiBase()}/api/events`);

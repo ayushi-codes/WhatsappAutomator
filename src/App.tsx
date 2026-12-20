@@ -11,6 +11,7 @@ import {
   ScrollText,
   Send,
   Settings,
+  Smartphone,
   Users,
   X,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ import { ComposerView } from './components/ComposerView.tsx';
 import { ContactsView } from './components/ContactsView.tsx';
 import { GroupsView } from './components/GroupsView.tsx';
 import { LogsView } from './components/LogsView.tsx';
+import { MobileAppView } from './components/MobileAppView.tsx';
 import { SchedulesView } from './components/SchedulesView.tsx';
 import { SessionView } from './components/SessionView.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
@@ -46,6 +48,7 @@ type NavTab =
   | 'schedules'
   | 'templates'
   | 'logs'
+  | 'mobile'
   | 'settings';
 
 const NAV_GROUPS: Array<{
@@ -72,6 +75,7 @@ const NAV_GROUPS: Array<{
     label: 'System',
     items: [
       { id: 'logs', label: 'Delivery Logs', icon: ScrollText },
+      { id: 'mobile', label: 'Mobile & APK', icon: Smartphone },
       { id: 'settings', label: 'Settings', icon: Settings },
     ],
   },
@@ -134,7 +138,8 @@ export default function App() {
     hasSavedSession: boolean;
     lanAddresses: string[];
     port: number;
-  }>({ hasSavedSession: false, lanAddresses: [], port: 3000 });
+    isStandaloneMobile?: boolean;
+  }>({ hasSavedSession: false, lanAddresses: [], port: 3000, isStandaloneMobile: false });
 
   const [composerSeedBody, setComposerSeedBody] = useState('');
   const [composerSeedGroupIds, setComposerSeedGroupIds] = useState<string[]>([]);
@@ -168,6 +173,7 @@ export default function App() {
         hasSavedSession: data.runtime.hasSavedSession,
         lanAddresses: data.runtime.lanAddresses,
         port: data.runtime.port,
+        isStandaloneMobile: Boolean(data.runtime.isStandaloneMobile),
       });
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load workspace data');
@@ -396,10 +402,15 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveTab('overview')}
+              onClick={() => setActiveTab(runtime.isStandaloneMobile ? 'mobile' : 'overview')}
               className="inline-flex items-center gap-1.5 text-xs font-medium hover:text-slate-100 cursor-pointer whitespace-nowrap"
             >
-              {session.status === 'ready' ? (
+              {runtime.isStandaloneMobile ? (
+                <span className="inline-flex items-center gap-1.5 text-sky-400">
+                  <Smartphone className="h-3.5 w-3.5" />
+                  On-device · Standalone
+                </span>
+              ) : session.status === 'ready' ? (
                 <span className="inline-flex items-center gap-1.5 text-emerald-400">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Connected · {session.connectedNumber || 'WhatsApp Ready'}
@@ -427,7 +438,7 @@ export default function App() {
         </header>
 
         {/* Workspace Viewport — each view controls its own full-bleed layout */}
-        <main className="flex-1 min-h-0 overflow-y-auto">
+        <main className="flex-1 min-h-0 overflow-y-auto pb-24 lg:pb-0">
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-slate-400 gap-2.5">
               <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
@@ -584,6 +595,11 @@ export default function App() {
                   initialSelectedGroupIds={composerSeedGroupIds}
                   initialSelectedWaGroupIds={composerSeedWaGroupIds}
                   seedNonce={composerSeedNonce}
+                  isStandaloneMobile={Boolean(runtime.isStandaloneMobile)}
+                  onMobileDirectLog={(entry) => {
+                    const nextLogs = api.recordMobileDirectLog(entry);
+                    setLogs(nextLogs);
+                  }}
                   onDefaultCountryChange={(dial, iso) => void handleDefaultCountryChange(dial, iso)}
                   onUploadMedia={(file) => api.uploadMedia(file)}
                   onSendNow={async (input) => {
@@ -658,11 +674,21 @@ export default function App() {
                 />
               )}
 
+              {activeTab === 'mobile' && (
+                <MobileAppView
+                  isStandaloneMobile={Boolean(runtime.isStandaloneMobile)}
+                  lanAddresses={runtime.lanAddresses}
+                  serverPort={runtime.port}
+                  onNotify={pushToast}
+                />
+              )}
+
               {activeTab === 'settings' && (
                 <SettingsView
                   settings={settings}
                   lanAddresses={runtime.lanAddresses}
                   serverPort={runtime.port}
+                  onOpenMobileHub={() => setActiveTab('mobile')}
                   onSaveSettings={async (partial) => {
                     const updated = await api.updateSettings(partial);
                     setSettings(updated);
@@ -675,7 +701,39 @@ export default function App() {
         </main>
       </div>
 
-      <div className="fixed bottom-3 right-4 z-30 inline-flex items-center gap-1.5 rounded-full border border-[#1E242E] bg-[#101318]/95 px-3 py-1 text-[11px] text-slate-300 shadow-lg backdrop-blur-sm max-w-[calc(100vw-2rem)]">
+      {/* Native-feeling Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed bottom-0 inset-x-0 z-40 grid grid-cols-5 border-t border-[#1E242E] bg-[#101318]/98 backdrop-blur-md lg:hidden pb-[env(safe-area-inset-bottom)]"
+      >
+        {(
+          [
+            { id: 'overview', label: 'Session', icon: QrCode },
+            { id: 'contacts', label: 'Contacts', icon: Users },
+            { id: 'composer', label: 'Send', icon: Send },
+            { id: 'groups', label: 'Groups', icon: MessageSquareText },
+            { id: 'mobile', label: 'Mobile', icon: Smartphone },
+          ] as Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }>
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-medium transition-colors cursor-pointer ${
+                active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="fixed bottom-16 lg:bottom-3 right-3 lg:right-4 z-30 inline-flex items-center gap-1.5 rounded-full border border-[#1E242E] bg-[#101318]/95 px-3 py-1 text-[11px] text-slate-300 shadow-lg backdrop-blur-sm max-w-[calc(100vw-1.5rem)]">
         <Heart className="h-3 w-3 shrink-0 text-rose-400 fill-rose-400/30" />
         <span className="truncate">Made with love for AIESEC in Jalandhar by Ayushi Sharma</span>
       </div>
