@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: relaydesk-whatsapp-engine
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/bootstrap
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"

@@ -7,6 +7,7 @@ import {
   Loader2,
   Menu,
   MessageSquareText,
+  Phone,
   QrCode,
   ScrollText,
   Send,
@@ -324,7 +325,7 @@ export default function App() {
   );
 
   return (
-    <div className="h-screen overflow-hidden bg-[#0C0E12] text-slate-100 flex">
+    <div className="h-[100dvh] overflow-hidden bg-[#0C0E12] text-slate-100 flex">
       {/* Desktop Sidebar (228px, Linear-style clean navigation) */}
       <aside className="hidden lg:flex w-[228px] shrink-0 flex-col border-r border-[#1E242E] bg-[#101318]">
         <div className="flex h-12 shrink-0 items-center border-b border-[#1E242E] px-4">
@@ -342,7 +343,7 @@ export default function App() {
             className="fixed inset-0 bg-black/70"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 flex w-60 flex-col border-r border-[#1E242E] bg-[#101318]">
+          <aside className="relative z-10 flex w-60 flex-col border-r border-[#1E242E] bg-[#101318] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#1E242E] px-4">
               <span className="font-display text-sm font-semibold text-slate-100 whitespace-nowrap">
                 RelayDesk
@@ -363,8 +364,9 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact 48px Header Bar */}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[#1E242E] bg-[#0C0E12] px-4 sm:px-5">
+        {/* Compact 48px Header Bar with Android/iOS Safe-Area Top Inset */}
+        <header className="shrink-0 border-b border-[#1E242E] bg-[#0C0E12] pt-[env(safe-area-inset-top)]">
+          <div className="flex h-12 items-center justify-between gap-4 px-4 sm:px-5">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -438,10 +440,11 @@ export default function App() {
               </button>
             )}
           </div>
+          </div>
         </header>
 
         {/* Workspace Viewport — each view controls its own full-bleed layout */}
-        <main className="flex-1 min-h-0 overflow-y-auto pb-24 lg:pb-0">
+        <main className="flex-1 min-h-0 overflow-y-auto pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-12">
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-slate-400 gap-2.5">
               <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
@@ -702,6 +705,12 @@ export default function App() {
               )}
             </>
           )}
+          <div className="flex justify-center px-4 pt-6 pb-2 lg:hidden">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#1E242E] bg-[#101318] px-3 py-1 text-[11px] text-slate-300 max-w-full">
+              <Heart className="h-3 w-3 shrink-0 text-rose-400 fill-rose-400/30" />
+              <span className="truncate">Made with love for AIESEC in Jalandhar by Ayushi Sharma</span>
+            </div>
+          </div>
         </main>
       </div>
 
@@ -712,7 +721,7 @@ export default function App() {
       >
         {(
           [
-            { id: 'overview', label: 'Session', icon: QrCode },
+            { id: 'overview', label: 'Session', icon: Phone },
             { id: 'contacts', label: 'Contacts', icon: Users },
             { id: 'composer', label: 'Send', icon: Send },
             { id: 'groups', label: 'Groups', icon: MessageSquareText },
@@ -737,9 +746,9 @@ export default function App() {
         })}
       </nav>
 
-      <div className="fixed bottom-16 lg:bottom-3 right-3 lg:right-4 z-30 inline-flex items-center gap-1.5 rounded-full border border-[#1E242E] bg-[#101318]/95 px-3 py-1 text-[11px] text-slate-300 shadow-lg backdrop-blur-sm max-w-[calc(100vw-1.5rem)]">
+      <div className="hidden lg:inline-flex fixed bottom-3 right-4 z-30 items-center gap-1.5 rounded-full border border-[#1E242E] bg-[#101318]/95 px-3 py-1 text-[11px] text-slate-300 shadow-lg backdrop-blur-sm">
         <Heart className="h-3 w-3 shrink-0 text-rose-400 fill-rose-400/30" />
-        <span className="truncate">Made with love for AIESEC in Jalandhar by Ayushi Sharma</span>
+        <span className="whitespace-nowrap">Made with love for AIESEC in Jalandhar by Ayushi Sharma</span>
       </div>
 
       <ToastStack

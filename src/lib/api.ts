@@ -73,6 +73,8 @@ declare global {
 
 const REMOTE_ENGINE_KEY = 'relaydesk_remote_engine_url';
 const STANDALONE_MOBILE_KEY = 'relaydesk_standalone_mobile_mode';
+export const DEFAULT_CLOUD_ENGINE_URL =
+  'https://ais-pre-f7ratjj4v677kjqmcd25xw-310676082803.asia-southeast1.run.app';
 let standaloneRuntimeActive = false;
 
 // Check URL query param ?engine=https://... (from scanning Website QR code)
@@ -112,9 +114,14 @@ export function isCapacitorNative(): boolean {
 
 export function getRemoteEngineUrl(): string {
   try {
-    return localStorage.getItem(REMOTE_ENGINE_KEY) || '';
-  } catch {
+    const saved = localStorage.getItem(REMOTE_ENGINE_KEY) || '';
+    if (saved) return saved;
+    if (isCapacitorNative() && localStorage.getItem(STANDALONE_MOBILE_KEY) !== '1') {
+      return DEFAULT_CLOUD_ENGINE_URL;
+    }
     return '';
+  } catch {
+    return isCapacitorNative() ? DEFAULT_CLOUD_ENGINE_URL : '';
   }
 }
 
@@ -155,7 +162,7 @@ export function isStandaloneMobileMode(): boolean {
   } catch {
     // ignore
   }
-  return isCapacitorNative() && !getRemoteEngineUrl();
+  return false;
 }
 
 function getApiBase(): string {
@@ -228,7 +235,7 @@ export const api = {
       return window.electronAPI!.invoke<WhatsAppSessionState>('whatsapp:connect', { phoneNumber });
     }
     if (isStandaloneMobileMode()) {
-      throw new Error('Link your Website or Desktop Engine URL in Mobile & APK to enable live QR pairing.');
+      throw new Error('Link your Website or Desktop Engine URL in Mobile & APK to enable live WhatsApp phone pairing.');
     }
     return httpJson<WhatsAppSessionState>('/api/whatsapp/connect', {
       method: 'POST',

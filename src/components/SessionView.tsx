@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -16,6 +16,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { normalizePhoneNumber } from '../../shared/phone.ts';
+import { isCapacitorNative } from '../lib/api.ts';
 import type {
   Contact,
   ContactGroup,
@@ -69,13 +70,34 @@ export const SessionView: React.FC<SessionViewProps> = ({
   onSyncGroups,
   onNavigate,
 }) => {
-  const [authMode, setAuthMode] = useState<'qr' | 'phone'>('qr');
+  const [isPhoneViewport, setIsPhoneViewport] = useState<boolean>(() => {
+    if (isCapacitorNative()) return true;
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia('(max-width: 1023px)').matches;
+  });
+  const [authMode, setAuthMode] = useState<'qr' | 'phone'>(() =>
+    isCapacitorNative() ? 'phone' : 'qr'
+  );
   const [pairingPhoneInput, setPairingPhoneInput] = useState('');
   const [pairingInputError, setPairingInputError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [busyAction, setBusyAction] = useState<
     'connect' | 'disconnect' | 'logout' | 'sync_contacts' | 'sync_groups' | null
   >(null);
+
+  useEffect(() => {
+    if (isCapacitorNative()) {
+      setIsPhoneViewport(true);
+      return;
+    }
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const update = () => setIsPhoneViewport(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
+  const effectiveAuthMode: 'qr' | 'phone' = isPhoneViewport ? 'phone' : authMode;
 
   const pendingSchedules = schedules.filter((s) => s.status === 'pending').length;
   const sentLogsCount = logs.filter((l) => l.status === 'sent').length;
@@ -85,7 +107,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
     setPairingInputError(null);
     let phoneArg: string | undefined;
 
-    if (authMode === 'phone') {
+    if (effectiveAuthMode === 'phone') {
       const norm = normalizePhoneNumber(pairingPhoneInput, defaultCountryCode);
       if (!norm.valid) {
         setPairingInputError(
@@ -186,18 +208,18 @@ export const SessionView: React.FC<SessionViewProps> = ({
             key={metric.tab}
             type="button"
             onClick={() => onNavigate(metric.tab)}
-            className="group flex items-center justify-between px-5 py-4 text-left transition-colors hover:bg-[#141820] cursor-pointer"
+            className="group flex items-center justify-between gap-2 px-4 py-3.5 sm:px-5 sm:py-4 text-left transition-colors hover:bg-[#141820] cursor-pointer"
           >
-            <div>
-              <div className="text-xs font-medium text-slate-400">{metric.label}</div>
-              <div className="mt-1 flex items-baseline gap-2.5">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-slate-400 truncate">{metric.label}</div>
+              <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span className="font-mono text-xl font-semibold text-slate-100 tabular-nums">
                   {metric.value}
                 </span>
-                <span className="text-xs text-slate-500 tabular-nums">{metric.sub}</span>
+                <span className="text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">{metric.sub}</span>
               </div>
             </div>
-            <ArrowUpRight className="h-4 w-4 text-slate-600 transition-colors group-hover:text-slate-300" />
+            <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-600 transition-colors group-hover:text-slate-300" />
           </button>
         ))}
       </div>
@@ -216,7 +238,9 @@ export const SessionView: React.FC<SessionViewProps> = ({
                 WhatsApp Client Connection
               </h2>
               <p className="mt-1 text-xs text-slate-400 leading-relaxed">
-                Link via QR scan or 8-character phone pairing code. Credentials persist locally and auto-reconnect.
+                {isPhoneViewport
+                  ? 'Link your WhatsApp account using an 8-character phone pairing code. Credentials persist securely on the connected engine.'
+                  : 'Link via QR scan or 8-character phone pairing code. Credentials persist locally and auto-reconnect.'}
               </p>
             </div>
             <div className="text-xs font-medium">
@@ -231,8 +255,8 @@ export const SessionView: React.FC<SessionViewProps> = ({
                   {session.status === 'reconnecting'
                     ? `Reconnecting (${session.reconnectAttempt}/5)`
                     : session.status === 'authenticated'
-                    ? 'Authenticated · Loading chats'
-                    : 'Initializing browser'}
+                    ? 'Authenticated · Finishing sync'
+                    : 'Connecting to WhatsApp'}
                 </span>
               ) : session.status === 'qr_ready' ? (
                 <span className="inline-flex items-center gap-1.5 text-sky-400">
@@ -256,44 +280,51 @@ export const SessionView: React.FC<SessionViewProps> = ({
           {/* Link Method Selector (when not connected) */}
           {session.status !== 'ready' && (
             <div className="border-t border-[#1E242E] pt-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-300">Pairing Method</span>
-                <div className="flex items-center gap-0.5 rounded-md border border-[#1E242E] bg-[#151921] p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('qr');
-                      setPairingInputError(null);
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                      authMode === 'qr'
-                        ? 'bg-[#222936] text-slate-100'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <QrCode className="h-3.5 w-3.5" />
-                    Scan QR Code
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('phone');
-                      setPairingInputError(null);
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                      authMode === 'phone'
-                        ? 'bg-[#222936] text-slate-100'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Phone className="h-3.5 w-3.5" />
-                    Link with Phone Number
-                  </button>
+              {isPhoneViewport ? (
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-200">
+                  <Phone className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Link with Phone Number</span>
                 </div>
-              </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-300">Pairing Method</span>
+                  <div className="flex items-center gap-0.5 rounded-md border border-[#1E242E] bg-[#151921] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('qr');
+                        setPairingInputError(null);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                        authMode === 'qr'
+                          ? 'bg-[#222936] text-slate-100'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      Scan QR Code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('phone');
+                        setPairingInputError(null);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                        authMode === 'phone'
+                          ? 'bg-[#222936] text-slate-100'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Phone className="h-3.5 w-3.5" />
+                      Link with Phone Number
+                    </button>
+                  </div>
+                </div>
+              )}
 
-              {authMode === 'phone' ? (
-                <div className="space-y-2">
+              {effectiveAuthMode === 'phone' ? (
+                <div className="space-y-2.5">
                   <label className="block text-xs text-slate-400" htmlFor="pairing-phone">
                     Your WhatsApp Number (default +{defaultCountryCode} applied if omitted)
                   </label>
@@ -301,22 +332,26 @@ export const SessionView: React.FC<SessionViewProps> = ({
                     <input
                       id="pairing-phone"
                       type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
                       value={pairingPhoneInput}
                       onChange={(e) => setPairingPhoneInput(e.target.value)}
                       placeholder={`+${defaultCountryCode} 9876543210`}
-                      className="flex-1 min-w-[200px] rounded-md border border-[#1E242E] bg-[#151921] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                      className="w-full sm:flex-1 sm:min-w-[200px] rounded-md border border-[#1E242E] bg-[#151921] px-3 py-2.5 sm:py-2 font-mono text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
                     Generates an 8-character code you enter under WhatsApp &gt; Linked Devices &gt; Link with phone number instead.
                   </p>
                   {pairingInputError && (
-                    <p className="text-xs text-rose-400">{pairingInputError}</p>
+                    <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 leading-relaxed">
+                      {pairingInputError}
+                    </p>
                   )}
                 </div>
               ) : (
                 <p className="text-xs text-slate-400">
-                  Launches headless Chromium locally and renders the WhatsApp Web QR code in the right pane.
+                  Connects directly to WhatsApp Web over encrypted WebSockets (no browser required) and displays your QR code.
                 </p>
               )}
             </div>
@@ -324,9 +359,9 @@ export const SessionView: React.FC<SessionViewProps> = ({
 
           {/* Structured Key-Value Diagnostics Table */}
           <div className="border-y border-[#1E242E] divide-y divide-[#181D26] text-xs">
-            <div className="flex items-center justify-between py-3">
-              <span className="text-slate-400">Account</span>
-              <span className="font-medium text-slate-200">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-4 py-3">
+              <span className="text-slate-400 shrink-0">Account</span>
+              <span className="font-medium text-slate-200 sm:text-right break-words">
                 {session.status === 'ready'
                   ? `${session.connectedName || 'WhatsApp User'} (${session.connectedNumber || 'Linked'})`
                   : session.pairingPhone
@@ -334,21 +369,21 @@ export const SessionView: React.FC<SessionViewProps> = ({
                   : 'Not paired'}
               </span>
             </div>
-            <div className="flex items-center justify-between py-3">
-              <span className="text-slate-400">Saved Credentials</span>
-              <span className="font-mono text-slate-300">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-4 py-3">
+              <span className="text-slate-400 shrink-0">Saved Credentials</span>
+              <span className="font-mono text-slate-300 sm:text-right">
                 {hasSavedSession ? 'Present in local auth store' : 'None'}
               </span>
             </div>
-            <div className="flex items-center justify-between py-3 gap-4">
-              <span className="text-slate-400 shrink-0">Detected Browser</span>
-              <span className="font-mono text-slate-300 truncate text-right" title={session.browserPath || ''}>
-                {session.browserPath || 'Not found on host'}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-4 py-3">
+              <span className="text-slate-400 shrink-0">WhatsApp Engine</span>
+              <span className="font-mono text-slate-300 sm:text-right break-words" title={session.browserPath || ''}>
+                {session.browserPath || 'Pure WebSocket Engine (no browser required)'}
               </span>
             </div>
-            <div className="flex items-center justify-between py-3">
-              <span className="text-slate-400">Rate & Retry Policy</span>
-              <span className="font-mono text-slate-300 tabular-nums">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-4 py-3">
+              <span className="text-slate-400 shrink-0">Rate & Retry Policy</span>
+              <span className="font-mono text-slate-300 tabular-nums sm:text-right">
                 Min 2.0s · Default 4–7s · 3 exponential retries
               </span>
             </div>
@@ -356,12 +391,14 @@ export const SessionView: React.FC<SessionViewProps> = ({
 
           {/* Standalone Mobile Notice */}
           {isStandaloneMobile && (
-            <div className="rounded-md border border-sky-500/30 bg-sky-500/5 p-4 text-xs text-sky-100 space-y-2">
+            <div className="rounded-md border border-sky-500/30 bg-sky-500/5 p-4 text-xs text-sky-100 space-y-2.5">
               <div className="font-medium text-sky-300">
                 Running in On-Device Standalone Mode
               </div>
               <p className="text-sky-200/80 leading-relaxed">
-                WhatsApp QR pairing requires a running RelayDesk Website or Desktop Engine. Open Mobile &amp; APK to link your engine URL, or keep using Contacts, Groups, Templates, and Direct WhatsApp Send on this phone.
+                {isPhoneViewport
+                  ? 'Live WhatsApp phone-number pairing requires a connection to your RelayDesk cloud or desktop engine. Open Mobile & APK to reconnect, or keep using Contacts, Groups, Templates, and Direct WhatsApp Send offline.'
+                  : 'WhatsApp pairing requires a running RelayDesk Website or Desktop Engine. Open Mobile & APK to link your engine URL, or keep using Contacts, Groups, Templates, and Direct WhatsApp Send on this device.'}
               </p>
               <button
                 type="button"
@@ -378,7 +415,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
             <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-4 text-xs text-amber-200 space-y-1.5">
               <div className="flex items-center gap-2 font-medium text-amber-300">
                 <Terminal className="h-4 w-4 shrink-0" />
-                <span>Chrome / Chromium executable not detected on this host</span>
+                <span>Headless browser unavailable on this host</span>
               </div>
               <p className="text-amber-200/80 leading-relaxed">
                 {session.lastError}
@@ -450,18 +487,18 @@ export const SessionView: React.FC<SessionViewProps> = ({
                   type="button"
                   onClick={() => void handleConnect()}
                   disabled={busyAction !== null || isConnecting}
-                  className="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-md bg-emerald-600 px-4 py-2.5 sm:py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   {busyAction === 'connect' || isConnecting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : authMode === 'phone' ? (
+                  ) : effectiveAuthMode === 'phone' ? (
                     <Phone className="h-3.5 w-3.5" />
                   ) : (
                     <QrCode className="h-3.5 w-3.5" />
                   )}
                   {isConnecting
                     ? 'Connecting...'
-                    : authMode === 'phone'
+                    : effectiveAuthMode === 'phone'
                     ? 'Get Pairing Code'
                     : hasSavedSession
                     ? 'Reconnect Saved Session'
@@ -507,7 +544,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
             isAwaitingAuth || isConnecting ? 'order-1 lg:order-2' : 'order-2'
           }`}
         >
-          {session.status === 'qr_ready' && session.qrDataUrl ? (
+          {session.status === 'qr_ready' && session.qrDataUrl && !isPhoneViewport ? (
             <div className="my-auto flex flex-col items-center text-center py-2">
               <div className="text-sm font-semibold text-slate-100">Scan QR Code in WhatsApp</div>
               <p className="mt-1 text-xs text-slate-400">
@@ -540,18 +577,18 @@ export const SessionView: React.FC<SessionViewProps> = ({
                 </button>
               </div>
               <p className="mt-3 max-w-xs text-[11px] text-slate-500 leading-relaxed">
-                You can scan with either WhatsApp &rarr; Linked Devices or your phone camera. If WhatsApp blocks pairing from a cloud IP, run RelayDesk locally on your computer (`npm run dev`).
+                Scan with WhatsApp &rarr; Linked Devices or your phone camera. Trouble scanning? Switch to <span className="text-slate-300">Link with Phone Number</span>.
               </p>
             </div>
           ) : session.status === 'pairing_code_ready' && session.pairingCode ? (
-            <div className="my-auto flex flex-col items-center text-center max-w-sm mx-auto">
+            <div className="my-auto flex flex-col items-center text-center max-w-sm mx-auto py-2">
               <div className="text-sm font-semibold text-slate-100">Enter Pairing Code on Phone</div>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-slate-400 leading-relaxed">
                 Check the WhatsApp notification on <span className="font-mono text-slate-200">{session.pairingPhone}</span>, or open Linked Devices &gt; Link a Device &gt; Link with phone number instead.
               </p>
 
-              <div className="mt-5 w-full rounded-md border border-emerald-500/30 bg-[#0C0E12] px-5 py-5">
-                <div className="font-mono text-3xl font-bold tracking-[0.22em] text-emerald-400 tabular-nums">
+              <div className="mt-5 w-full rounded-md border border-emerald-500/30 bg-[#0C0E12] px-4 sm:px-5 py-5">
+                <div className="font-mono text-2xl sm:text-3xl font-bold tracking-[0.18em] sm:tracking-[0.22em] text-emerald-400 tabular-nums">
                   {formatPairingCodeDisplay(session.pairingCode)}
                 </div>
               </div>
@@ -586,7 +623,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
                     : 'Initializing WhatsApp Web'}
                 </div>
                 <p className="mt-1 text-xs text-slate-400">
-                  {session.loadingMessage || 'Launching headless Chromium and establishing encrypted WebSocket...'}
+                  {session.loadingMessage || 'Establishing encrypted WhatsApp WebSocket connection...'}
                 </p>
               </div>
               <div className="w-full space-y-1.5">
@@ -605,7 +642,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
                 )}
               </div>
             </div>
-          ) : session.status !== 'ready' && !isStandaloneMobile ? (
+          ) : session.status !== 'ready' && !isStandaloneMobile && !isPhoneViewport ? (
             <div className="my-auto flex flex-col items-center text-center max-w-xs mx-auto py-8 space-y-4">
               <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-[#2A3240] bg-[#141820]">
                 <QrCode className="h-7 w-7 text-slate-400" />

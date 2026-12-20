@@ -144,7 +144,7 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-28 lg:bottom-12 right-4 z-50 flex items-center gap-2 rounded-md border border-amber-500/35 bg-[#101318] px-3.5 py-2 text-xs font-medium text-amber-300 shadow-lg">
+    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-12 right-4 z-50 flex items-center gap-2 rounded-md border border-amber-500/35 bg-[#101318] px-3.5 py-2 text-xs font-medium text-amber-300 shadow-lg">
       <WifiOff className="h-3.5 w-3.5" />
       <span>Offline Mode · Cached workspace active</span>
     </div>

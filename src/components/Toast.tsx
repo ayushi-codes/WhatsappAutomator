@@ -14,7 +14,7 @@ export const ToastStack: React.FC<{
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-28 lg:bottom-12 right-4 lg:right-5 z-50 flex max-w-md flex-col gap-2">
+    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-12 right-4 lg:right-5 z-50 flex max-w-md flex-col gap-2">
       {toasts.map((toast) => {
         const icon =
           toast.kind === 'success' ? (
