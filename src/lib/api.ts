@@ -169,6 +169,7 @@ export function isElectronEnv(): boolean {
 
 async function httpJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${getApiBase()}${path}`, {
+    cache: 'no-store',
     ...init,
     headers: {
       'Content-Type': 'application/json',

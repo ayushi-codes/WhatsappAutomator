@@ -185,9 +185,16 @@ export class WhatsAppManager extends EventEmitter {
     return { ...this.progress };
   }
 
+  private get sessionDir(): string {
+    return path.join(this.store.authDir, 'session-relaydesk-primary');
+  }
+
+  private get pairedMarkerPath(): string {
+    return path.join(this.store.authDir, '.relaydesk-paired');
+  }
+
   public hasSavedSession(): boolean {
-    const sessionDir = path.join(this.store.authDir, 'session-relaydesk-primary');
-    return fs.existsSync(sessionDir);
+    return fs.existsSync(this.pairedMarkerPath) && fs.existsSync(this.sessionDir);
   }
 
   private setState(patch: Partial<WhatsAppSessionState>): void {
@@ -287,11 +294,26 @@ export class WhatsAppManager extends EventEmitter {
         this.client = null;
       }
 
+      const sessionDir = this.sessionDir;
+      for (const lockName of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+        const lockPath = path.join(sessionDir, lockName);
+        try {
+          if (fs.existsSync(lockPath) || fs.lstatSync(lockPath).isSymbolicLink()) {
+            fs.rmSync(lockPath, { force: true });
+          }
+        } catch {
+          // ignore missing lock files
+        }
+      }
+
       const clientOptions: ConstructorParameters<typeof Client>[0] = {
         authStrategy: new LocalAuth({
           clientId: 'relaydesk-primary',
           dataPath: this.store.authDir,
         }),
+        authTimeoutMs: 60000,
+        userAgent:
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         puppeteer: {
           executablePath: browserPath,
           headless: true,
@@ -301,23 +323,73 @@ export class WhatsAppManager extends EventEmitter {
             '--disable-dev-shm-usage',
             '--disable-gpu',
             '--disable-extensions',
+            '--disable-blink-features=AutomationControlled',
           ],
         },
-        ...(cleanPairingDigits
-          ? {
-              pairWithPhoneNumber: {
-                phoneNumber: cleanPairingDigits,
-                showNotification: true,
-                intervalMs: 180000,
-              },
-            }
-          : {}),
       };
 
       const client = new Client(clientOptions);
       this.client = client;
 
+      let requestedPairingCode = false;
       client.on('qr', async (qr: string) => {
+        if (cleanPairingDigits && !requestedPairingCode) {
+          requestedPairingCode = true;
+          this.setState({
+            loadingPercent: 85,
+            loadingMessage: `Requesting 8-character pairing code for +${cleanPairingDigits}...`,
+            lastError: null,
+          });
+          try {
+            const code = await client.requestPairingCode(cleanPairingDigits, true, 180000);
+            if (code) {
+              this.setState({
+                status: 'pairing_code_ready',
+                pairingCode: code,
+                pairingPhone: `+${cleanPairingDigits}`,
+                qrDataUrl: null,
+                qrText: null,
+                loadingPercent: null,
+                loadingMessage: null,
+                lastError: null,
+              });
+              return;
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err || 'Pairing code request failed');
+            // Fall back to showing the live QR code alongside the pairing error notice
+            try {
+              const fallbackQr = await QRCode.toDataURL(qr, {
+                width: 320,
+                margin: 2,
+                color: { dark: '#090C10', light: '#FFFFFF' },
+              });
+              this.setState({
+                status: 'qr_ready',
+                qrDataUrl: fallbackQr,
+                qrText: qr,
+                pairingCode: null,
+                loadingPercent: null,
+                loadingMessage: null,
+                lastError: `Phone pairing code failed (${msg}). Scan the QR code instead.`,
+              });
+            } catch {
+              this.setState({
+                status: 'error',
+                loadingPercent: null,
+                loadingMessage: null,
+                lastError: `Phone pairing code failed: ${msg}`,
+              });
+            }
+            return;
+          }
+        }
+
+        // If already showing an active pairing code, do not overwrite it with rotating QR events
+        if (cleanPairingDigits && this.state.status === 'pairing_code_ready') {
+          return;
+        }
+
         try {
           const dataUrl = await QRCode.toDataURL(qr, {
             width: 320,
@@ -375,6 +447,11 @@ export class WhatsAppManager extends EventEmitter {
       });
 
       client.on('ready', () => {
+        try {
+          fs.writeFileSync(this.pairedMarkerPath, new Date().toISOString(), 'utf8');
+        } catch {
+          // ignore marker write errors
+        }
         const info = client.info;
         const widUser = info?.wid?.user ? `+${info.wid.user}` : null;
         this.setState({
@@ -489,9 +566,13 @@ export class WhatsAppManager extends EventEmitter {
     }
 
     if (logout) {
-      const sessionDir = path.join(this.store.authDir, 'session-relaydesk-primary');
       try {
-        fs.rmSync(sessionDir, { recursive: true, force: true });
+        fs.rmSync(this.pairedMarkerPath, { force: true });
+      } catch {
+        // ignore
+      }
+      try {
+        fs.rmSync(this.sessionDir, { recursive: true, force: true });
       } catch {
         // ignore
       }

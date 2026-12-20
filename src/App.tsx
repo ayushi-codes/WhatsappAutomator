@@ -198,6 +198,7 @@ export default function App() {
 
   // Polling fallback for WhatsApp pairing/QR state (resilient against proxy SSE buffering)
   useEffect(() => {
+    if (runtime.isStandaloneMobile) return;
     const activeAuthStates = new Set([
       'initializing',
       'qr_ready',
@@ -205,17 +206,19 @@ export default function App() {
       'authenticated',
       'reconnecting',
     ]);
-    if (!activeAuthStates.has(session.status)) return;
+    const shouldPoll = activeTab === 'overview' || activeAuthStates.has(session.status);
+    if (!shouldPoll) return;
 
+    const intervalMs = activeAuthStates.has(session.status) ? 1200 : 2500;
     const timer = setInterval(() => {
       void api
         .getWhatsAppState()
         .then((nextState) => setSession(nextState))
         .catch(() => undefined);
-    }, 1200);
+    }, intervalMs);
 
     return () => clearInterval(timer);
-  }, [session.status]);
+  }, [activeTab, runtime.isStandaloneMobile, session.status]);
 
   const handleDefaultCountryChange = async (dialCode: string, iso: string) => {
     try {
@@ -471,6 +474,7 @@ export default function App() {
                   logs={logs}
                   defaultCountryCode={settings.defaultCountryCode}
                   hasSavedSession={runtime.hasSavedSession}
+                  isStandaloneMobile={Boolean(runtime.isStandaloneMobile)}
                   onConnect={async (phoneNumber) => {
                     const next = await api.connectWhatsApp(phoneNumber);
                     setSession(next);

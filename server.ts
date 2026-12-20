@@ -110,18 +110,28 @@ export async function createAppServer(options?: {
     });
   });
 
-  // Bootstrap snapshot
-  app.get('/api/bootstrap', (_req, res) => {
-    const data = store.load();
+  const getLanAddresses = (): string[] => {
     const interfaces = os.networkInterfaces();
-    const lanAddresses: string[] = [];
+    const list: string[] = [];
     for (const group of Object.values(interfaces)) {
       for (const iface of group || []) {
-        if (iface.family === 'IPv4' && !iface.internal) {
-          lanAddresses.push(iface.address);
+        if (
+          iface.family === 'IPv4' &&
+          !iface.internal &&
+          !iface.address.startsWith('169.254.')
+        ) {
+          list.push(iface.address);
         }
       }
     }
+    return list;
+  };
+
+  // Bootstrap snapshot
+  app.get('/api/bootstrap', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = store.load();
+    const lanAddresses = getLanAddresses();
 
     res.json({
       settings: data.settings,
@@ -146,15 +156,8 @@ export async function createAppServer(options?: {
   // Mobile pairing QR code so Android phone / APK can connect in one scan
   app.get('/api/mobile/pairing-info', async (req, res) => {
     try {
-      const interfaces = os.networkInterfaces();
-      const lanUrls: string[] = [];
-      for (const group of Object.values(interfaces)) {
-        for (const iface of group || []) {
-          if (iface.family === 'IPv4' && !iface.internal) {
-            lanUrls.push(`http://${iface.address}:${port}`);
-          }
-        }
-      }
+      res.setHeader('Cache-Control', 'no-store');
+      const lanUrls = getLanAddresses().map((ip) => `http://${ip}:${port}`);
       const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
       const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${port}`).split(',')[0].trim();
       const originUrl = `${protoHeader}://${hostHeader}`;
@@ -178,6 +181,7 @@ export async function createAppServer(options?: {
 
   // WhatsApp Session Routes
   app.get('/api/whatsapp/state', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json(whatsapp.getState());
   });
 
@@ -562,5 +566,11 @@ export async function createAppServer(options?: {
 // Direct CLI entrypoint
 const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
 if (isMainModule) {
-  void createAppServer();
+  void createAppServer().then((handle) => {
+    const shutdown = () => {
+      void handle.close().finally(() => process.exit(0));
+    };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
+  });
 }

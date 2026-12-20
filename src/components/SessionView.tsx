@@ -36,6 +36,7 @@ interface SessionViewProps {
   logs: DeliveryLog[];
   defaultCountryCode: string;
   hasSavedSession: boolean;
+  isStandaloneMobile?: boolean;
   onConnect: (phoneNumber?: string) => Promise<void>;
   onDisconnect: (logout: boolean) => Promise<void>;
   onSyncContacts: () => Promise<void>;
@@ -61,6 +62,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
   logs,
   defaultCountryCode,
   hasSavedSession,
+  isStandaloneMobile = false,
   onConnect,
   onDisconnect,
   onSyncContacts,
@@ -203,7 +205,11 @@ export const SessionView: React.FC<SessionViewProps> = ({
       {/* Main Two-Pane Session Workspace */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#1E242E]">
         {/* Left: Connection, Pairing Controls & Diagnostics */}
-        <div className="lg:col-span-7 p-6 space-y-6">
+        <div
+          className={`lg:col-span-7 p-5 sm:p-6 space-y-6 ${
+            isAwaitingAuth || isConnecting ? 'order-2 lg:order-1' : 'order-1'
+          }`}
+        >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <h2 className="text-base font-semibold text-slate-100">
@@ -348,8 +354,27 @@ export const SessionView: React.FC<SessionViewProps> = ({
             </div>
           </div>
 
+          {/* Standalone Mobile Notice */}
+          {isStandaloneMobile && (
+            <div className="rounded-md border border-sky-500/30 bg-sky-500/5 p-4 text-xs text-sky-100 space-y-2">
+              <div className="font-medium text-sky-300">
+                Running in On-Device Standalone Mode
+              </div>
+              <p className="text-sky-200/80 leading-relaxed">
+                WhatsApp QR pairing requires a running RelayDesk Website or Desktop Engine. Open Mobile &amp; APK to link your engine URL, or keep using Contacts, Groups, Templates, and Direct WhatsApp Send on this phone.
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigate('mobile')}
+                className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 cursor-pointer"
+              >
+                Open Mobile &amp; APK
+              </button>
+            </div>
+          )}
+
           {/* Host Browser or Error Banner */}
-          {session.status === 'browser_missing' && (
+          {!isStandaloneMobile && session.status === 'browser_missing' && (
             <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-4 text-xs text-amber-200 space-y-1.5">
               <div className="flex items-center gap-2 font-medium text-amber-300">
                 <Terminal className="h-4 w-4 shrink-0" />
@@ -477,21 +502,44 @@ export const SessionView: React.FC<SessionViewProps> = ({
         </div>
 
         {/* Right: QR / Pairing Code Viewport / Live Dispatch Progress */}
-        <div className="lg:col-span-5 p-6 bg-[#0E1116] flex flex-col justify-between">
+        <div
+          className={`lg:col-span-5 p-5 sm:p-6 bg-[#0E1116] flex flex-col justify-between ${
+            isAwaitingAuth || isConnecting ? 'order-1 lg:order-2' : 'order-2'
+          }`}
+        >
           {session.status === 'qr_ready' && session.qrDataUrl ? (
-            <div className="my-auto flex flex-col items-center text-center">
+            <div className="my-auto flex flex-col items-center text-center py-2">
               <div className="text-sm font-semibold text-slate-100">Scan QR Code in WhatsApp</div>
               <p className="mt-1 text-xs text-slate-400">
                 WhatsApp · Settings · Linked Devices · Link a Device
               </p>
-              <div className="mt-5 rounded-lg bg-white p-3">
+              <div className="mt-4 rounded-lg bg-white p-3 shadow-md">
                 <img
                   src={session.qrDataUrl}
                   alt="WhatsApp Web QR Pairing Code"
-                  className="h-56 w-56 object-contain"
+                  className="h-52 w-52 sm:h-60 sm:w-60 object-contain"
                 />
               </div>
-              <p className="mt-4 text-[11px] text-slate-500">
+              {session.lastError && (
+                <p className="mt-3 max-w-xs rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  {session.lastError}
+                </p>
+              )}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleDisconnect(false);
+                    await onConnect();
+                  }}
+                  disabled={busyAction !== null}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#1E242E] bg-[#151921] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#1A202B] disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Refresh QR
+                </button>
+              </div>
+              <p className="mt-3 text-[11px] text-slate-500">
                 Trouble scanning? Switch to <span className="text-slate-300">Link with Phone Number</span> on the left.
               </p>
             </div>
@@ -556,6 +604,31 @@ export const SessionView: React.FC<SessionViewProps> = ({
                   </div>
                 )}
               </div>
+            </div>
+          ) : session.status !== 'ready' && !isStandaloneMobile ? (
+            <div className="my-auto flex flex-col items-center text-center max-w-xs mx-auto py-8 space-y-4">
+              <div className="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-[#2A3240] bg-[#141820]">
+                <QrCode className="h-7 w-7 text-slate-400" />
+              </div>
+              <div>
+                <div className="text-sm font-semibold text-slate-100">Ready to Link WhatsApp</div>
+                <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+                  Click below to start WhatsApp Web and display your scannable QR code here.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleConnect()}
+                disabled={busyAction !== null}
+                className="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+              >
+                {busyAction === 'connect' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <QrCode className="h-3.5 w-3.5" />
+                )}
+                Connect &amp; Show QR
+              </button>
             </div>
           ) : (
             <div className="space-y-5">
