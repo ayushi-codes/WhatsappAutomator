@@ -29,8 +29,7 @@ export const APK_WORKFLOW_YAML = `name: Build Android APK
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +38,9 @@ permissions:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,15 +51,20 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
       - name: Install dependencies & build web assets
-        run: npm install --ignore-scripts && npx vite build
+        run: npm install --no-audit --no-fund --legacy-peer-deps && npx vite build
       - name: Generate Android project & compile APK
         run: |
-          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           rm -rf android
           npx cap add android
           npx cap sync android
-          cd android && chmod +x gradlew && ./gradlew assembleDebug
+          cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../RelayDesk-debug.apk
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RelayDesk-debug-apk
+          path: RelayDesk-debug.apk
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
