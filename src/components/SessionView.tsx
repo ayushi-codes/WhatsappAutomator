@@ -517,11 +517,11 @@ export const SessionView: React.FC<SessionViewProps> = ({
                 <img
                   src={session.qrDataUrl}
                   alt="WhatsApp Web QR Pairing Code"
-                  className="h-52 w-52 sm:h-60 sm:w-60 object-contain"
+                  className="h-60 w-60 sm:h-64 sm:w-64 object-contain [image-rendering:pixelated]"
                 />
               </div>
               {session.lastError && (
-                <p className="mt-3 max-w-xs rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                <p className="mt-3 max-w-xs rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 leading-relaxed">
                   {session.lastError}
                 </p>
               )}
@@ -539,8 +539,8 @@ export const SessionView: React.FC<SessionViewProps> = ({
                   Refresh QR
                 </button>
               </div>
-              <p className="mt-3 text-[11px] text-slate-500">
-                Trouble scanning? Switch to <span className="text-slate-300">Link with Phone Number</span> on the left.
+              <p className="mt-3 max-w-xs text-[11px] text-slate-500 leading-relaxed">
+                You can scan with either WhatsApp &rarr; Linked Devices or your phone camera. If WhatsApp blocks pairing from a cloud IP, run RelayDesk locally on your computer (`npm run dev`).
               </p>
             </div>
           ) : session.status === 'pairing_code_ready' && session.pairingCode ? (

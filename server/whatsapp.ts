@@ -197,6 +197,93 @@ export class WhatsAppManager extends EventEmitter {
     return fs.existsSync(this.pairedMarkerPath) && fs.existsSync(this.sessionDir);
   }
 
+  private terminateOrphanBrowser(): void {
+    const lockPath = path.join(this.sessionDir, 'SingletonLock');
+    try {
+      const target = fs.readlinkSync(lockPath);
+      const match = /-(\d+)$/.exec(target);
+      if (match) {
+        const pid = Number(match[1]);
+        if (Number.isInteger(pid) && pid > 1 && pid !== process.pid) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // process already exited
+          }
+        }
+      }
+    } catch {
+      // no symlink lock file
+    }
+    for (const lockName of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+      const p = path.join(this.sessionDir, lockName);
+      try {
+        if (fs.existsSync(p) || fs.lstatSync(p).isSymbolicLink()) {
+          fs.rmSync(p, { force: true });
+        }
+      } catch {
+        // ignore missing lock files
+      }
+    }
+  }
+
+  private async renderWhatsAppQrDataUrl(client: WhatsAppClientInstance, rawQr: string): Promise<{
+    dataUrl: string;
+    payload: string;
+  }> {
+    let domRef: string | null = null;
+    try {
+      const page = (
+        client as unknown as {
+          pupPage?: { evaluate: <T>(fn: () => T) => Promise<T> };
+        }
+      ).pupPage;
+      if (page) {
+        domRef = await page.evaluate(
+          () => document.querySelector('[data-ref]')?.getAttribute('data-ref') || null
+        );
+      }
+    } catch {
+      // fall back to raw qr
+    }
+    // Modern WhatsApp Web uses the official wa.me prefix so both the in-app scanner and native phone camera work
+    const payload =
+      domRef && domRef.includes('#')
+        ? domRef
+        : rawQr.startsWith('http')
+        ? rawQr
+        : `https://wa.me/settings/linked_devices#${rawQr}`;
+
+    const dataUrl = await QRCode.toDataURL(payload, {
+      width: 512,
+      margin: 4,
+      errorCorrectionLevel: 'L',
+      color: { dark: '#000000', light: '#FFFFFF' },
+    });
+    return { dataUrl, payload };
+  }
+
+  private async destroyClientSafely(client: WhatsAppClientInstance | null): Promise<void> {
+    if (!client) return;
+    const browserProc = (
+      client as unknown as {
+        pupBrowser?: { process?: () => { pid?: number; kill?: (sig?: string) => boolean } | null };
+      }
+    ).pupBrowser?.process?.();
+    try {
+      await Promise.race([client.destroy(), sleep(4000)]);
+    } catch {
+      // ignore destroy errors
+    }
+    if (browserProc?.pid) {
+      try {
+        browserProc.kill?.('SIGKILL');
+      } catch {
+        // already exited
+      }
+    }
+  }
+
   private setState(patch: Partial<WhatsAppSessionState>): void {
     this.state = {
       ...this.state,
@@ -228,10 +315,52 @@ export class WhatsAppManager extends EventEmitter {
       throw new Error('Enter a valid phone number with country code (e.g. +919876543210)');
     }
 
+    // Instant switch: if WhatsApp Web is already open on the QR screen, request the pairing code right away
+    if (cleanPairingDigits && this.client && this.state.status === 'qr_ready') {
+      this.setState({
+        pairingPhone: `+${cleanPairingDigits}`,
+        loadingPercent: 85,
+        loadingMessage: `Requesting 8-character pairing code for +${cleanPairingDigits}...`,
+        lastError: null,
+      });
+      try {
+        const code = await Promise.race([
+          this.client.requestPairingCode(cleanPairingDigits, true, 180000),
+          new Promise<string>((_, reject) =>
+            setTimeout(() => reject(new Error('WhatsApp timed out issuing a pairing code')), 20000)
+          ),
+        ]);
+        if (code) {
+          this.setState({
+            status: 'pairing_code_ready',
+            pairingCode: code,
+            pairingPhone: `+${cleanPairingDigits}`,
+            qrDataUrl: null,
+            qrText: null,
+            loadingPercent: null,
+            loadingMessage: null,
+            lastError: null,
+          });
+          return this.getState();
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err || 'Pairing code request failed');
+        this.setState({
+          loadingPercent: null,
+          loadingMessage: null,
+          lastError: `Phone pairing code failed (${msg}). Scan the QR code instead or try again.`,
+        });
+        return this.getState();
+      }
+    }
+
     if (this.connectLock) {
       return this.getState();
     }
-    if (this.state.status === 'ready' || this.state.status === 'initializing') {
+    if (this.state.status === 'ready') {
+      return this.getState();
+    }
+    if (this.state.status === 'initializing' && !cleanPairingDigits) {
       return this.getState();
     }
 
@@ -286,23 +415,19 @@ export class WhatsAppManager extends EventEmitter {
       });
 
       if (this.client) {
-        try {
-          await this.client.destroy();
-        } catch {
-          // ignore cleanup errors
-        }
+        const prev = this.client;
         this.client = null;
+        await this.destroyClientSafely(prev);
       }
 
-      const sessionDir = this.sessionDir;
-      for (const lockName of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
-        const lockPath = path.join(sessionDir, lockName);
+      this.terminateOrphanBrowser();
+      // If no WhatsApp login has ever completed, start with a clean Chromium profile
+      // so interrupted or timed-out attempts never poison subsequent QR generation.
+      if (!this.hasSavedSession() && fs.existsSync(this.sessionDir)) {
         try {
-          if (fs.existsSync(lockPath) || fs.lstatSync(lockPath).isSymbolicLink()) {
-            fs.rmSync(lockPath, { force: true });
-          }
+          fs.rmSync(this.sessionDir, { recursive: true, force: true });
         } catch {
-          // ignore missing lock files
+          // ignore cleanup errors
         }
       }
 
@@ -311,7 +436,7 @@ export class WhatsAppManager extends EventEmitter {
           clientId: 'relaydesk-primary',
           dataPath: this.store.authDir,
         }),
-        authTimeoutMs: 60000,
+        authTimeoutMs: 45000,
         userAgent:
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         puppeteer: {
@@ -332,6 +457,7 @@ export class WhatsAppManager extends EventEmitter {
       this.client = client;
 
       let requestedPairingCode = false;
+      let pairingCodeTimer: NodeJS.Timeout | null = null;
       client.on('qr', async (qr: string) => {
         if (cleanPairingDigits && !requestedPairingCode) {
           requestedPairingCode = true;
@@ -340,8 +466,36 @@ export class WhatsAppManager extends EventEmitter {
             loadingMessage: `Requesting 8-character pairing code for +${cleanPairingDigits}...`,
             lastError: null,
           });
+          pairingCodeTimer = setTimeout(() => {
+            pairingCodeTimer = null;
+            if (this.state.status !== 'pairing_code_ready' && this.state.status !== 'ready') {
+              void this.renderWhatsAppQrDataUrl(client, qr)
+                .then(({ dataUrl, payload }) => {
+                  this.setState({
+                    status: 'qr_ready',
+                    qrDataUrl: dataUrl,
+                    qrText: payload,
+                    pairingCode: null,
+                    loadingPercent: null,
+                    loadingMessage: null,
+                    lastError:
+                      'WhatsApp did not return a phone pairing code in time (common on cloud/datacenter IPs). Scan the QR code instead.',
+                  });
+                })
+                .catch(() => undefined);
+            }
+          }, 18000);
           try {
-            const code = await client.requestPairingCode(cleanPairingDigits, true, 180000);
+            const code = await Promise.race([
+              client.requestPairingCode(cleanPairingDigits, true, 180000),
+              new Promise<string>((_, reject) =>
+                setTimeout(() => reject(new Error('WhatsApp timed out issuing a pairing code')), 20000)
+              ),
+            ]);
+            if (pairingCodeTimer) {
+              clearTimeout(pairingCodeTimer);
+              pairingCodeTimer = null;
+            }
             if (code) {
               this.setState({
                 status: 'pairing_code_ready',
@@ -356,22 +510,21 @@ export class WhatsAppManager extends EventEmitter {
               return;
             }
           } catch (err) {
+            if (pairingCodeTimer) {
+              clearTimeout(pairingCodeTimer);
+              pairingCodeTimer = null;
+            }
             const msg = err instanceof Error ? err.message : String(err || 'Pairing code request failed');
-            // Fall back to showing the live QR code alongside the pairing error notice
             try {
-              const fallbackQr = await QRCode.toDataURL(qr, {
-                width: 320,
-                margin: 2,
-                color: { dark: '#090C10', light: '#FFFFFF' },
-              });
+              const { dataUrl, payload } = await this.renderWhatsAppQrDataUrl(client, qr);
               this.setState({
                 status: 'qr_ready',
-                qrDataUrl: fallbackQr,
-                qrText: qr,
+                qrDataUrl: dataUrl,
+                qrText: payload,
                 pairingCode: null,
                 loadingPercent: null,
                 loadingMessage: null,
-                lastError: `Phone pairing code failed (${msg}). Scan the QR code instead.`,
+                lastError: `Phone pairing code unavailable (${msg}). Scan this QR code instead, or run RelayDesk on your own computer/Wi-Fi.`,
               });
             } catch {
               this.setState({
@@ -386,24 +539,22 @@ export class WhatsAppManager extends EventEmitter {
         }
 
         // If already showing an active pairing code, do not overwrite it with rotating QR events
-        if (cleanPairingDigits && this.state.status === 'pairing_code_ready') {
+        if (this.state.status === 'pairing_code_ready') {
           return;
         }
 
         try {
-          const dataUrl = await QRCode.toDataURL(qr, {
-            width: 320,
-            margin: 2,
-            color: { dark: '#090C10', light: '#FFFFFF' },
-          });
+          const { dataUrl, payload } = await this.renderWhatsAppQrDataUrl(client, qr);
           this.setState({
             status: 'qr_ready',
             qrDataUrl: dataUrl,
-            qrText: qr,
+            qrText: payload,
             pairingCode: null,
             loadingPercent: null,
             loadingMessage: null,
-            lastError: null,
+            lastError: this.state.lastError?.includes('Phone pairing code')
+              ? this.state.lastError
+              : null,
           });
         } catch (err) {
           this.setState({
@@ -502,6 +653,17 @@ export class WhatsAppManager extends EventEmitter {
       await client.initialize();
       return this.getState();
     } catch (err) {
+      const failedClient = this.client;
+      this.client = null;
+      await this.destroyClientSafely(failedClient);
+      this.terminateOrphanBrowser();
+      if (!this.hasSavedSession() && fs.existsSync(this.sessionDir)) {
+        try {
+          fs.rmSync(this.sessionDir, { recursive: true, force: true });
+        } catch {
+          // ignore cleanup errors
+        }
+      }
       this.setState({
         status: 'error',
         loadingPercent: null,
@@ -550,20 +712,18 @@ export class WhatsAppManager extends EventEmitter {
     }
 
     if (this.client) {
+      const current = this.client;
+      this.client = null;
       try {
         if (logout) {
-          await this.client.logout();
+          await Promise.race([current.logout(), sleep(4000)]);
         }
       } catch {
         // ignore logout error
       }
-      try {
-        await this.client.destroy();
-      } catch {
-        // ignore destroy error
-      }
-      this.client = null;
+      await this.destroyClientSafely(current);
     }
+    this.terminateOrphanBrowser();
 
     if (logout) {
       try {
